@@ -436,7 +436,7 @@ function buildPanel(args, data) {
         ? formatNodeName(exitNode.selected, shortName)
         : "";
     const content = selectedLabel
-      ? `出口节点：${selectedLabel}\n状态：已启用，未在节点列表中匹配到\n在线节点：${onlineCount} 个`
+      ? `出口节点：${selectedLabel}\n状态：当前离线\n在线节点：${onlineCount} 个`
       : `出口节点：当前离线\n在线节点：${onlineCount} 个\nHome DERP：${homeDerp}`;
     return {
       title: args.TITLE,
