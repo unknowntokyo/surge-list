@@ -17,6 +17,8 @@ USER-AGENT,geod*
 USER-AGENT,locationd*
 USER-AGENT,Maps*
 USER-AGENT,trustd*
+DOMAIN,controlplane.tailscale.com
+DOMAIN,login.tailscale.com
 DOMAIN-SUFFIX,ess.apple.com
 DOMAIN-SUFFIX,lcdn-locator.apple.com
 DOMAIN-SUFFIX,lcdn-registration.apple.com
@@ -43,4 +45,5 @@ DOMAIN-SUFFIX,mesu.apple.com
 DOMAIN-SUFFIX,mvod.itunes.apple.com
 DOMAIN-SUFFIX,smp-device-content.apple.com
 DOMAIN-SUFFIX,streamingaudio.itunes.apple.com
+DOMAIN-SUFFIX,tailscale.io
 DOMAIN-SUFFIX,xp.apple.com
