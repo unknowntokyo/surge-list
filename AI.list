@@ -22,8 +22,6 @@ DOMAIN,one.google.com
 DOMAIN,play.googleapis.com
 DOMAIN,servd-anthropic-website.b-cdn.net
 DOMAIN,signaler-pa.googleapis.com
-DOMAIN-KEYWORD,alkalimakersuite-pa.clients6.google.com
-DOMAIN-KEYWORD,openai
 DOMAIN-SUFFIX,ai.com
 DOMAIN-SUFFIX,ai.google.dev
 DOMAIN-SUFFIX,ai.studio
@@ -104,6 +102,8 @@ DOMAIN-SUFFIX,stitch.withgoogle.com
 DOMAIN-SUFFIX,usercontent.goog
 DOMAIN-SUFFIX,withpersona.com
 DOMAIN-SUFFIX,x.ai
+DOMAIN-KEYWORD,alkalimakersuite-pa.clients6.google.com
+DOMAIN-KEYWORD,openai
 IP-ASN,399358,no-resolve
 IP-ASN,400243,no-resolve
 IP-ASN,401551,no-resolve
