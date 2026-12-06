@@ -24,6 +24,9 @@ IP-CIDR,38.76.213.238/32,no-resolve
 DOMAIN-SUFFIX,api.kbsfdxc.com
 DOMAIN-SUFFIX,krill-code.com
 
+# > Sub-Store
+DOMAIN,sub.store
+
 # > Domestic DNS
 IP-CIDR,1.12.12.12/32,no-resolve
 IP-CIDR,114.114.114.114/32,no-resolve
