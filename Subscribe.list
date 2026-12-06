@@ -1,5 +1,4 @@
 DOMAIN,challenges.cloudflare.com
-DOMAIN,sub.xream.eu.org
 DOMAIN-SUFFIX,ikuncode.ai
 DOMAIN-SUFFIX,ikuncode.cc
 DOMAIN-SUFFIX,kbsfdxc.net
@@ -7,7 +6,6 @@ DOMAIN-SUFFIX,krill-ai.com
 DOMAIN-SUFFIX,krill-ai.net
 DOMAIN-SUFFIX,krill-code.net
 DOMAIN-SUFFIX,supergpt.dev
-DOMAIN,sub-store.vercel.app
 DOMAIN-SUFFIX,ctc.run
 DOMAIN-SUFFIX,github.com
 DOMAIN-SUFFIX,githubusercontent.com
@@ -16,7 +14,6 @@ DOMAIN-SUFFIX,jsdelivr.net
 DOMAIN-SUFFIX,pockyt.io
 DOMAIN-SUFFIX,rawgit.com
 DOMAIN-SUFFIX,rawgithub.com
-DOMAIN-SUFFIX,sub.store
 DOMAIN-SUFFIX,sublink.dev
 DOMAIN-KEYWORD,amytele
 DOMAIN-KEYWORD,cordcloud
