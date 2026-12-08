@@ -1,1 +1,2 @@
 PROTOCOL,STUN
+IP-CIDR,74.125.0.0/16,no-resolve
