@@ -29,3 +29,4 @@ IP-CIDR,1.0.0.0/24,no-resolve
 IP-CIDR,1.1.1.0/24,no-resolve
 IP-CIDR,8.8.4.0/24,no-resolve
 IP-CIDR,8.8.8.0/24,no-resolve
+IP-CIDR,74.125.0.0/16,no-resolve

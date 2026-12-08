@@ -110,6 +110,5 @@ IP-ASN,400243,no-resolve
 IP-ASN,401551,no-resolve
 IP-ASN,4167,no-resolve
 IP-ASN,60808,no-resolve
-IP-CIDR,74.125.0.0/16,no-resolve
 IP-CIDR,160.79.104.0/21,no-resolve
 IP-CIDR6,2607:6bc0::/32,no-resolve
