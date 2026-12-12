@@ -24,6 +24,7 @@ DOMAIN,pkgs.tailscale.com
 DOMAIN,play.googleapis.com
 DOMAIN,servd-anthropic-website.b-cdn.net
 DOMAIN,signaler-pa.googleapis.com
+DOMAIN,pkgs.tailscale.com
 DOMAIN-SUFFIX,ai.com
 DOMAIN-SUFFIX,ai.google.dev
 DOMAIN-SUFFIX,ai.studio
@@ -72,6 +73,7 @@ DOMAIN-SUFFIX,gemini.gstatic.com
 DOMAIN-SUFFIX,gemma.ai
 DOMAIN-SUFFIX,generativeai.google
 DOMAIN-SUFFIX,generativelanguage.googleapis.com
+DOMAIN-SUFFIX,goog
 DOMAIN-SUFFIX,grok.com
 DOMAIN-SUFFIX,intercom.io
 DOMAIN-SUFFIX,intercomcdn.com
