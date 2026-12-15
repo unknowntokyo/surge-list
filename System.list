@@ -18,6 +18,7 @@ USER-AGENT,locationd*
 USER-AGENT,Maps*
 USER-AGENT,trustd*
 DOMAIN,controlplane.tailscale.com
+DOMAIN,api-slb.kbsfdxc.net
 DOMAIN,login.tailscale.com
 DOMAIN-SUFFIX,ess.apple.com
 DOMAIN-SUFFIX,lcdn-locator.apple.com
