@@ -61,7 +61,7 @@ const C = {
   red: { light: "#D92D20", dark: "#FF6B63" },
   orange: { light: "#C45A08", dark: "#FFB340" },
   green: { light: "#34C759", dark: "#30D158" },
-  panelBg: { light: "rgba(28, 30, 38, 0.036)", dark: "rgba(255, 255, 255, 0.045)" },
+  panelBg: { light: "#F3F4F8", dark: "#222329" },
   panelBorder: { light: "rgba(28, 30, 38, 0.08)", dark: "rgba(255, 255, 255, 0.095)" },
   divider: { light: "rgba(28, 30, 38, 0.08)", dark: "rgba(255, 255, 255, 0.08)" }
 };
@@ -127,17 +127,37 @@ function parseCycle(raw) {
   return m[2] === "Y" ? { unit: "M", n: n * 12 } : { unit: m[2], n };
 }
 
+// 统一币种归一化：人民币别名（含 CN¥/CN￥）归为 ¥，纯字母与地区前缀符号转大写；原始金额展示文案保持用户输入。
+function normalizeCur(raw) {
+  const s = String(raw || "").trim();
+  if (!s) return "";
+  if (/^(?:¥|￥|元|CNY|RMB|CN[¥￥])$/i.test(s)) return "¥";
+  if (/^[A-Za-z]+$/.test(s)) return s.toUpperCase();
+  if (/^[A-Za-z]{1,3}[$¥￥€£]$/.test(s)) return s.toUpperCase().replace("￥", "¥");
+  return s;
+}
+
+const isValidCurToken = tok => !tok || /^[$¥￥€£₩₽₹元]$/.test(tok) || /^[A-Za-z]+$/.test(tok) || /^[A-Za-z]{1,3}[$¥￥€£]$/.test(tok);
+
 // 完整匹配：前缀币种 + 非负数字 + 后缀币种；小数点固定为点，不猜测地区格式。
 function parseAmount(raw) {
   const s = String(raw || "").trim();
   if (!s) return null;
+  // 识别误写在金额位的明确周期标记（如漏打空金额分隔符的 "域名|2026/9/10|1Y"）。
+  if (/^\d+\s*(?:[MYD]|个月|月|年|天)$/i.test(s) && parseCycle(s)) {
+    return { text: s, value: null, cur: "", suspiciousCycle: true };
+  }
   const m = s.match(/^([A-Za-z$¥￥€£₩₽₹元]*)\s*((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?|\.\d+)\s*([A-Za-z$¥￥€£₩₽₹元]*)$/);
   const value = m ? Number(m[2].replace(/,/g, "")) : NaN;
-  // 同时填写前后缀币种时，只接受相同币种，避免把 "$20 USD" 擅自合并为某币种。
-  if (!m || !Number.isFinite(value) || (m[1] && m[3] && m[1] !== m[3])) {
+  if (!m || !Number.isFinite(value) || !isValidCurToken(m[1]) || !isValidCurToken(m[3])) {
     return { text: s, value: null, cur: "" };
   }
-  return { text: s, value, cur: m[1] || m[3] };
+  const c1 = normalizeCur(m[1]), c2 = normalizeCur(m[3]);
+  // 归一化后再比对前后缀币种：接受 "¥20元" / "￥99 CNY"，拒绝 "$20 USD"。
+  if (c1 && c2 && c1 !== c2) {
+    return { text: s, value: null, cur: "" };
+  }
+  return { text: s, value, cur: c1 || c2 };
 }
 
 function parseSubs(env, errors) {
@@ -145,27 +165,30 @@ function parseSubs(env, errors) {
   for (let i = 1; i <= MAX_SUBS; i++) {
     const raw = env[`SUB_${i}`];
     if (!raw || !String(raw).trim()) continue;
-    const fields = String(raw).split("|").map(s => s.trim());
+    const fields = String(raw).split("|").map(s => s.replace(/[\r\n]+/g, " ").trim());
     const [name, dateRaw, amountRaw, cycleRaw, colorRaw] = fields;
     const cycle = parseCycle(cycleRaw);
+    const amount = parseAmount(amountRaw);
     let anchor = null;
 
-    const full = (dateRaw || "").match(/^(\d{4})[\/\-.](\d{1,2})[\/\-.](\d{1,2})$/);
+    const full = (dateRaw || "").match(/^(\d{4})([\/\-.])(\d{1,2})\2(\d{1,2})$/);
     const dayOnly = (dateRaw || "").match(/^(\d{1,2})$/);
     if (full) {
-      const [y, m, d] = full.slice(1).map(Number);
+      const y = Number(full[1]), m = Number(full[3]), d = Number(full[4]);
       if (y >= 1970 && y <= 2100 && m >= 1 && m <= 12 && d >= 1 && d <= daysInMonth(y, m)) anchor = { y, m, d };
     } else if (dayOnly && cycle && cycle.unit === "M" && cycle.n === 1) {
       const d = Number(dayOnly[1]);
       if (d >= 1 && d <= 31) anchor = { y: 2000, m: 1, d };
     }
 
-    if (!name || !anchor || !cycle || fields.length > 5) {
+    if (!name || !anchor || !cycle || fields.length > 5 || (amount?.suspiciousCycle && !cycleRaw)) {
       errors.push(`SUB_${i} 格式有误`);
       continue;
     }
-    const color = /^#[0-9A-Fa-f]{6}$/.test(colorRaw || "") ? colorRaw.toUpperCase() : brandColor(name);
-    subs.push({ id: `SUB_${i}`, slot: i, name, anchor, cycle, amount: parseAmount(amountRaw), color });
+    const validColor = /^#[0-9A-Fa-f]{6}$/.test(colorRaw || "");
+    if (colorRaw && !validColor) console.log(`[SubReminder] SUB_${i} 颜色格式有误，已回退品牌色: ${colorRaw}`);
+    const color = validColor ? colorRaw.toUpperCase() : brandColor(name);
+    subs.push({ id: `SUB_${i}`, slot: i, name, anchor, cycle, amount, color });
   }
   return subs;
 }
@@ -202,6 +225,7 @@ function computeRenewal(sub, todayMs) {
   const cyc = cycleText(sub.cycle);
   return {
     ...sub,
+    renewalK: k,
     nextIso: isoOf(nextMs),
     month: nd.getUTCMonth() + 1,
     day: nd.getUTCDate(),
@@ -213,21 +237,33 @@ function computeRenewal(sub, todayMs) {
   };
 }
 
+function perMonthOf(it) {
+  const a = it.amount;
+  if (!a || a.value == null) return null;
+  const v = it.cycle.unit === "D" ? a.value * (30 / it.cycle.n) : a.value / it.cycle.n;
+  return Number.isFinite(v) && Number.isFinite(v * 100) && v <= 1e12 ? v : null;
+}
+
 function monthlyTotals(items) {
   const totals = new Map();
+  let counted = 0;
   for (const it of [...items].sort((a, b) => a.slot - b.slot)) {
-    const a = it.amount;
-    if (!a || a.value == null) continue;
-    const perMonth = it.cycle.unit === "D" ? (a.value * 30) / it.cycle.n : a.value / it.cycle.n;
-    // 仅汇总展示统一人民币别名；各条目原价与通知文案仍保留用户输入。
-    const cur = /^(?:¥|￥|元|CNY|RMB)$/i.test(a.cur) ? "¥" : a.cur;
-    totals.set(cur, (totals.get(cur) || 0) + perMonth);
+    const perMonth = perMonthOf(it);
+    if (perMonth == null) continue;
+    const cur = normalizeCur(it.amount.cur);
+    const nextSum = (totals.get(cur) || 0) + perMonth;
+    if (!Number.isFinite(nextSum) || nextSum > 1e12) continue;
+    totals.set(cur, nextSum);
+    counted++;
   }
-  return [...totals].map(([cur, v]) => {
-    const num = Math.abs(v - Math.round(v)) < 0.005 ? String(Math.round(v)) : v.toFixed(2);
-    // 人民币统一为¥，其他符号原样在前；其他货币代码保留一个分隔空格。
+  const list = [...totals].map(([cur, v]) => {
+    // 统一十进制定点四舍五入，消除如 2.01/2 与 0.67+0.67/2 的浮点边界差异。
+    const cents = v < 1e6 ? Math.floor(Math.round(v * 1e9) / 1e7 + 0.5) : Math.round(v * 100);
+    const num = cents % 100 === 0 ? String(cents / 100) : (cents / 100).toFixed(2);
+    // 人民币统一为¥，其他符号原样在前；字母货币代码保留一个分隔空格。
     return /^[A-Za-z]+$/.test(cur) ? `${num} ${cur}` : `${cur}${num}`;
   });
+  return { totals: list, omitted: items.length - counted };
 }
 
 const dayShort = diff => (diff === 0 ? "今天" : diff === 1 ? "明天" : `${diff}天`);
@@ -260,7 +296,7 @@ function parseTimezone(raw, errors) {
 const remindStage = (diff, remindDays) => remindDays.find(n => n >= diff);
 
 function notifyIfNeeded(ctx, items, remindDays, todayMs) {
-  if (typeof ctx.notify !== "function" || !ctx.storage) return;
+  if (typeof ctx.notify !== "function" || typeof ctx.storage?.getJSON !== "function" || typeof ctx.storage?.setJSON !== "function") return;
   let state;
   try {
     state = ctx.storage.getJSON(NOTIFY_KEY);
@@ -275,26 +311,36 @@ function notifyIfNeeded(ctx, items, remindDays, todayMs) {
     state = {};
     dirty = true;
   }
-  const todayIso = isoOf(todayMs);
-  // 只按日期清理过期记录，不按当前实例的订阅列表删除，避免多个小组件实例互删去重记录。
+  // 留出 2 天时区宽限，避免不同 TZ_OFFSET 实例在跨日交错窗口提前清理彼此的有效去重记录。
+  const cleanupCutoffIso = isoOf(todayMs - 2 * DAY_MS);
   for (const key of Object.keys(state)) {
     const m = key.match(/^(SUB_\d+)@(\d{4}-\d{2}-\d{2})@(\d+)$/);
-    if (!m || m[2] < todayIso || Number(m[3]) > 60 || !Number.isFinite(state[key]) || state[key] < 0) {
+    if (!m || m[2] < cleanupCutoffIso || Number(m[3]) > 60 || !Number.isFinite(state[key]) || state[key] < 0) {
       delete state[key];
       dirty = true;
     }
   }
+  const maxRemind = remindDays[remindDays.length - 1];
   const due = [];
   for (const it of items) {
-    const stage = remindStage(it.diff, remindDays);
-    if (stage === undefined) continue;
-    const key = `${it.id}@${it.nextIso}@${stage}`;
-    if (Object.hasOwn(state, key)) continue;
-    due.push({ it, key });
+    // 覆盖短周期（如 7D/1D）在最大提前提醒窗口内的多期续费，避免漏掉后续期的提前档位。
+    for (let step = 0; step < 64; step++) {
+      const nextMs = nthRenewal(it, it.renewalK + step);
+      const diff = Math.round((nextMs - todayMs) / DAY_MS);
+      if (diff > maxRemind) break;
+      const stage = remindStage(diff, remindDays);
+      if (stage === undefined) continue;
+      const nextIso = isoOf(nextMs);
+      const key = `${it.id}@${nextIso}@${stage}`;
+      if (Object.hasOwn(state, key)) continue;
+      const nd = new Date(nextMs);
+      due.push({ it, diff, month: nd.getUTCMonth() + 1, day: nd.getUTCDate(), key });
+    }
   }
   if (due.length) {
-    const lines = due.map(({ it }) => {
-      const when = it.diff <= 1 ? whenText(it.diff) : `${whenText(it.diff)}（${it.month}/${it.day}）`;
+    due.sort((a, b) => a.diff - b.diff || a.it.slot - b.it.slot);
+    const lines = due.map(({ it, diff, month, day }) => {
+      const when = diff <= 1 ? whenText(diff) : `${whenText(diff)}（${month}/${day}）`;
       return `${it.name}${it.amount ? ` ${it.amount.text}` : ""}：${when}`;
     });
     // 调用失败让入口的通知隔离层记录；成功后才更新去重状态，失败可重试。
@@ -342,39 +388,41 @@ const luminance = color => hexRgb(color).map(v => v / 255).reduce(
   (sum, v, i) => sum + [0.2126, 0.7152, 0.0722][i] * (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4), 0
 );
 
-// 统一亮度保护色：供色点、卡片细描边与单字符串内联 SVG 在深/浅双色下同色且清晰可见。
+// 统一亮度保护色：供色点、卡片细描边与单字符串内联 SVG 在深/浅双色下同色且不与浅色灰轨撞色。
 function accentColor(hex) {
   let c = hex;
   if (luminance(c) < 0.14) {
     for (let r = 0.08; r <= 0.72 && luminance(c) < 0.16; r += 0.04) c = mix("#FFFFFF", hex, r);
-  } else if (luminance(c) > 0.72) {
-    for (let r = 0.08; r <= 0.72 && luminance(c) > 0.68; r += 0.04) c = mix("#6E7482", hex, r);
+  } else if (luminance(c) > 0.50) {
+    for (let r = 0.08; r <= 0.76 && luminance(c) > 0.34; r += 0.04) c = mix("#4B5160", hex, r);
   }
   return c;
 }
 
-function surfaceTint(color, lightRatio, darkRatio) {
-  const result = {};
-  for (const [mode, base, ratio] of [["light", "#FAF6F2", lightRatio], ["dark", "#1B1D24", darkRatio]]) {
-    const text = luminance(C.muted[mode]);
-    let strength = ratio, background = mix(color, base, strength);
-    // 深色品牌色或自定义极端色不应降低次文字的可读性。
-    while ((Math.max(text, luminance(background)) + 0.05) / (Math.min(text, luminance(background)) + 0.05) < 4.5 && strength > 0) {
-      strength = Math.max(0, strength - 0.01);
-      background = mix(color, base, strength);
-    }
-    result[mode] = background;
+// 先求满足次文字 4.5 对比度的最大安全染色强度，再按比例派生渐变各停点，避免极端黑/白品牌色两段重合。
+function maxTintStrength(color, mode, base, targetRatio) {
+  const text = luminance(C.muted[mode]);
+  let strength = targetRatio;
+  while (strength > 0) {
+    const bg = mix(color, base, strength);
+    if ((Math.max(text, luminance(bg)) + 0.05) / (Math.min(text, luminance(bg)) + 0.05) >= 4.5) break;
+    strength = Math.max(0, strength - 0.01);
   }
-  return result;
+  return strength;
+}
+
+function buildRadialStops(color, lightMax, darkMax, fractions) {
+  const lMax = maxTintStrength(color, "light", "#FAF6F2", lightMax);
+  const dMax = maxTintStrength(color, "dark", "#1B1D24", darkMax);
+  return fractions.map(f => ({
+    light: mix(color, "#FAF6F2", lMax * f),
+    dark: mix(color, "#1B1D24", dMax * f)
+  }));
 }
 
 const cardGradient = (it, endRadius = 125) => ({
   type: "radial",
-  colors: [
-    surfaceTint(it.color, 0.22, 0.30),
-    surfaceTint(it.color, 0.11, 0.15),
-    surfaceTint(it.color, 0.035, 0.055)
-  ],
+  colors: buildRadialStops(it.color, 0.22, 0.30, [1.0, 0.50, 0.17]),
   stops: [0, 0.52, 1.0],
   center: { x: 0.18, y: 0.12 },
   startRadius: 0,
@@ -382,10 +430,7 @@ const cardGradient = (it, endRadius = 125) => ({
 });
 const subtleCardGradient = (it, endRadius = 105) => ({
   type: "radial",
-  colors: [
-    surfaceTint(it.color, 0.09, 0.12),
-    surfaceTint(it.color, 0.02, 0.035)
-  ],
+  colors: buildRadialStops(it.color, 0.09, 0.12, [1.0, 0.25]),
   stops: [0, 1.0],
   center: { x: 0.20, y: 0.15 },
   startRadius: 0,
@@ -452,9 +497,9 @@ function hProgressSrc(progress, color, width, height = 12) {
     const p = Math.min(1, Math.max(0, progress));
     const px = +(pad + span * p).toFixed(1);
     const fill = px > pad
-      ? `<line x1='${pad}' y1='${cy}' x2='${px}' y2='${cy}' stroke='rgb(${r},${g},${b})' stroke-opacity='0.55' stroke-width='2' stroke-linecap='round'/>`
+      ? `<line x1='${pad}' y1='${cy}' x2='${px}' y2='${cy}' stroke='rgb(${r},${g},${b})' stroke-opacity='0.65' stroke-width='2' stroke-linecap='round'/>`
       : "";
-    active = `${fill}<circle cx='${px}' cy='${cy}' r='${haloR}' fill='rgb(${r},${g},${b})' fill-opacity='0.28'/><circle cx='${px}' cy='${cy}' r='${dotR}' fill='rgb(${r},${g},${b})'/>`;
+    active = `${fill}<circle cx='${px}' cy='${cy}' r='${haloR}' fill='rgb(${r},${g},${b})' fill-opacity='0.30'/><circle cx='${px}' cy='${cy}' r='${dotR}' fill='rgb(${r},${g},${b})'/>`;
   }
   const svg = `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 ${width} ${height}'><line x1='${pad}' y1='${cy}' x2='${+(width - pad).toFixed(1)}' y2='${cy}' stroke='rgb(142,142,147)' stroke-opacity='0.32' stroke-width='2' stroke-linecap='round'/>${active}</svg>`;
   return `data:image/svg+xml,${svg}`;
@@ -475,9 +520,9 @@ function vProgressSrc(progress, color, height, width = 12) {
     const p = Math.min(1, Math.max(0, progress));
     const py = +(bottom - span * p).toFixed(1);
     const fill = py < bottom
-      ? `<line x1='${cx}' y1='${bottom}' x2='${cx}' y2='${py}' stroke='rgb(${r},${g},${b})' stroke-opacity='0.55' stroke-width='${trackW}' stroke-linecap='round'/>`
+      ? `<line x1='${cx}' y1='${bottom}' x2='${cx}' y2='${py}' stroke='rgb(${r},${g},${b})' stroke-opacity='0.65' stroke-width='${trackW}' stroke-linecap='round'/>`
       : "";
-    active = `${fill}<circle cx='${cx}' cy='${py}' r='${haloR}' fill='rgb(${r},${g},${b})' fill-opacity='0.28'/><circle cx='${cx}' cy='${py}' r='${dotR}' fill='rgb(${r},${g},${b})'/>`;
+    active = `${fill}<circle cx='${cx}' cy='${py}' r='${haloR}' fill='rgb(${r},${g},${b})' fill-opacity='0.30'/><circle cx='${cx}' cy='${py}' r='${dotR}' fill='rgb(${r},${g},${b})'/>`;
   }
   const svg = `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 ${width} ${height}'><line x1='${cx}' y1='${pad}' x2='${cx}' y2='${bottom}' stroke='rgb(142,142,147)' stroke-opacity='0.32' stroke-width='${trackW}' stroke-linecap='round'/>${active}</svg>`;
   return `data:image/svg+xml,${svg}`;
@@ -548,12 +593,12 @@ function renderSmall(items, opts) {
       mkFlexLeft(next.name, 11, "medium", C.main, { minScale: 0.78 }),
       mkText(dayShort(next.diff), 11, "semibold", dayColor(next.diff)),
       ...(extra ? [mkText(extra, 9.5, "medium", C.muted)] : [])
-    ], 4.5, { height: 16 })
-    : mkRow([mkText(`每${cycleText(hero.cycle)}自动续费`, 10.5, "regular", C.muted), mkSpacer()], 0, { height: 16 });
+    ], 4.5, { height: 15 })
+    : mkRow([mkText(`每${cycleText(hero.cycle)}自动续费`, 10.5, "regular", C.muted), mkSpacer()], 0, { height: 15 });
 
   return {
     type: "widget",
-    padding: [10, 12, 10, 12],
+    padding: [9, 11, 9, 11],
     gap: 0,
     refreshAfter: opts.refreshIso,
     backgroundGradient: cardGradient(hero, 175),
@@ -563,20 +608,20 @@ function renderSmall(items, opts) {
         mkText("订阅提醒", 12, "bold", C.main),
         mkSpacer(),
         mkDot(hero.color, 5.5)
-      ], 4, { height: 16 }),
-      mkSpacer(2),
+      ], 4, { height: 15 }),
+      mkSpacer(1),
       rateRow,
       mkSpacer(),
-      mkBigDays(hero, 26),
+      mkBigDays(hero, 24),
       mkSpacer(1),
-      mkRow([mkText(hero.name, 12.5, "semibold", C.main, { minScale: 0.78 }), mkSpacer()]),
+      mkRow([mkText(hero.name, 12, "semibold", C.main, { minScale: 0.78 }), mkSpacer()]),
       mkSpacer(1),
-      mkRow([mkText(datePrice(hero), 10, "regular", C.muted, { minScale: 0.75 }), mkSpacer()]),
-      mkSpacer(2),
-      mkHProgress(hero, 128, 10),
-      mkSpacer(4),
+      mkRow([mkText(datePrice(hero), 9.5, "regular", C.muted, { minScale: 0.75 }), mkSpacer()]),
+      mkSpacer(1),
+      mkHProgress(hero, 122, 10),
+      mkSpacer(3),
       mkHDivider(),
-      mkSpacer(4),
+      mkSpacer(3),
       bottom
     ]
   };
@@ -593,25 +638,25 @@ function mkMediumPanorama(hero) {
   const amountVal = hero.amount ? hero.amount.text : "未填";
   return mkRow([
     mkCol([
-      mkRow([mkDot(hero.color, 6), mkFlexLeft(hero.name, 14, "semibold", C.main, { minScale: 0.78 })], 6),
+      mkRow([mkDot(hero.color, 6), mkFlexLeft(hero.name, 13.5, "semibold", C.main, { minScale: 0.78 })], 6),
       mkSpacer(),
-      mkBigDays(hero, 34),
-      mkSpacer(5),
-      mkHProgress(hero, 132, 12)
+      mkBigDays(hero, 32),
+      mkSpacer(3),
+      mkHProgress(hero, 126, 10)
     ], 0, { flex: 1 }),
     mkVDivider(),
     mkCol([
       mkSpacer(),
       kv("下次续费", `${hero.month}/${hero.day} ${hero.week}`),
-      mkSpacer(8),
+      mkSpacer(6),
       kv("单次金额", amountVal, Boolean(hero.amount), !hero.amount),
-      mkSpacer(8),
+      mkSpacer(6),
       kv("扣费周期", `每${cycleText(hero.cycle)}`),
       mkSpacer()
     ], 0, { width: 118 })
   ], 12, {
     flex: 1,
-    padding: [11, 13, 11, 13],
+    padding: [9, 12, 9, 12],
     borderRadius: 14,
     backgroundGradient: cardGradient(hero, 260),
     borderWidth: 0.75,
@@ -627,11 +672,11 @@ function mkMediumCompactList(restAll, totalCount) {
   for (const it of visible) {
     if (children.length) children.push(mkHDivider());
     children.push(mkRow([
-      mkDot(it.color, 5.5),
+      mkDot(it.color, 5),
       mkFlexLeft(it.name, 12, "medium", C.main, { minScale: 0.75 }),
-      mkFixedRight(dayShort(it.diff), 38, 12, "semibold", dayColor(it.diff), { minScale: 0.72 }),
-      mkFixedRight(it.price, 54, 10.5, "regular", C.muted, { minScale: 0.65 })
-    ], 5, { flex: 1 }));
+      mkFixedRight(dayShort(it.diff), 34, 11.5, "semibold", dayColor(it.diff), { minScale: 0.72 }),
+      mkFixedRight(it.price, 50, 10.5, "regular", C.muted, { minScale: 0.62 })
+    ], 4, { flex: 1 }));
   }
   if (hasOverflow) {
     children.push(mkHDivider());
@@ -639,11 +684,11 @@ function mkMediumCompactList(restAll, totalCount) {
       mkText(`还有 ${restAll.length - 3} 项订阅`, 10.5, "medium", C.muted),
       mkSpacer(),
       mkText(`共 ${totalCount} 项`, 10, "medium", C.muted)
-    ], 4, { height: 19 }));
+    ], 4, { height: 18 }));
   }
   return mkCol(children, 0, {
     flex: 1,
-    padding: [5, 10, 5, 10],
+    padding: [4, 8, 4, 8],
     borderRadius: 14,
     backgroundColor: C.panelBg,
     borderWidth: 0.75,
@@ -661,14 +706,14 @@ function renderMedium(items, opts) {
     body = mkRow(items.map((it, idx) => mkCol([
       mkRow([mkDot(it.color, 6), mkFlexLeft(it.name, 13, "semibold", C.main, { minScale: 0.78 })], 6),
       mkSpacer(),
-      mkBigDays(it, idx === 0 ? 30 : 26),
-      mkSpacer(2),
+      mkBigDays(it, idx === 0 ? 28 : 24),
+      mkSpacer(1),
       mkRow([mkText(datePrice(it), 10.5, "regular", C.muted, { minScale: 0.75 }), mkSpacer()]),
-      mkSpacer(3),
-      mkHProgress(it, idx === 0 ? 130 : 114, 12)
+      mkSpacer(2),
+      mkHProgress(it, idx === 0 ? 126 : 110, 10)
     ], 0, {
       flex: idx === 0 ? 28 : 25,
-      padding: [9, 10, 7, 10],
+      padding: [7, 9, 5, 9],
       borderRadius: 14,
       backgroundGradient: idx === 0 ? cardGradient(it, 145) : subtleCardGradient(it, 125),
       borderWidth: 0.75,
@@ -680,15 +725,15 @@ function renderMedium(items, opts) {
     body = mkRow(items.map((it, idx) => mkCol([
       mkRow([mkDot(it.color, 5.5), mkFlexLeft(it.name, idx === 0 ? 12 : 11.5, "semibold", C.main, { minScale: 0.76 })], 5),
       mkSpacer(),
-      mkBigDays(it, idx === 0 ? 26 : 20),
+      mkBigDays(it, idx === 0 ? 24 : 19),
       mkSpacer(1),
       mkRow([mkText(`${it.month}/${it.day}`, 10, "regular", C.muted), mkSpacer()]),
       mkRow([mkText(it.price, 10.5, idx === 0 ? "semibold" : "medium", C.secondary, { minScale: 0.74 }), mkSpacer()]),
       mkSpacer(1),
-      mkHProgress(it, idx === 0 ? 86 : 72, 10)
+      mkHProgress(it, idx === 0 ? 84 : 70, 10)
     ], 0, {
       flex: idx === 0 ? 59 : 50,
-      padding: idx === 0 ? [7, 9, 5, 9] : [7, 8, 5, 8],
+      padding: idx === 0 ? [5, 8, 4, 8] : [5, 7, 4, 7],
       borderRadius: 13,
       backgroundGradient: idx === 0 ? cardGradient(it, 120) : subtleCardGradient(it, 105),
       borderWidth: 0.75,
@@ -700,17 +745,17 @@ function renderMedium(items, opts) {
     const mkTile = (it, isFirst) => mkCol([
       mkSpacer(),
       mkRow([
-        mkVProgress(it, 30, 12),
+        mkVProgress(it, 28, 12),
         mkCol([
           mkRow([mkDot(it.color, 5), mkFlexLeft(it.name, 11.5, "semibold", C.main, { minScale: 0.75 })], 4.5),
           mkRow([mkText(datePrice(it), 10, "regular", C.muted, { minScale: 0.72 }), mkSpacer()])
-        ], 2.5, { flex: 1 }),
+        ], 2, { flex: 1 }),
         mkText(dayShort(it.diff), 12.5, "bold", dayColor(it.diff), { textAlign: "right", minScale: 0.78 })
       ], 5),
       mkSpacer()
     ], 0, {
       flex: 1,
-      padding: [6, 8, 6, 6],
+      padding: [5, 8, 5, 6],
       borderRadius: 12,
       ...(isFirst
         ? { backgroundGradient: cardGradient(it, 130), borderColor: cardBorder(it), ...heroShadow(it) }
@@ -722,37 +767,45 @@ function renderMedium(items, opts) {
       mkRow([mkTile(items[2], false), mkTile(items[3], false)], 7, { flex: 1 })
     ], 7, { flex: 1 });
   } else {
-    // ≥5 条：左主卡 + 右等高定宽紧凑列表（超 5 条底部显余量）
+    // ≥5 条：左主卡（100pt 给右列表留足名称宽）+ 右等高定宽紧凑列表（超 5 条底部显余量）
     const hero = items[0], restAll = items.slice(1);
     const leftHero = mkCol([
-      mkRow([mkBigDays(hero, 29), mkSpacer(), mkDot(hero.color, 6)], 4, { alignItems: "start" }),
-      mkSpacer(5),
-      mkRow([mkText(hero.name, 13, "semibold", C.main, { minScale: 0.78 }), mkSpacer()]),
-      mkSpacer(2),
-      mkRow([mkText(datePrice(hero), 10.5, "regular", C.muted, { minScale: 0.74 }), mkSpacer()]),
+      mkRow([mkBigDays(hero, 26), mkSpacer(), mkDot(hero.color, 5.5)], 3, { alignItems: "start" }),
+      mkSpacer(3),
+      mkRow([mkText(hero.name, 12.5, "semibold", C.main, { minScale: 0.76 }), mkSpacer()]),
+      mkSpacer(1),
+      mkRow([mkText(datePrice(hero), 10, "regular", C.muted, { minScale: 0.72 }), mkSpacer()]),
       mkSpacer(),
-      mkHProgress(hero, 90, 12)
+      mkHProgress(hero, 82, 10)
     ], 0, {
-      width: 112,
-      padding: [9, 10, 7, 10],
+      width: 100,
+      padding: [7, 8, 5, 8],
       borderRadius: 14,
-      backgroundGradient: cardGradient(hero, 125),
+      backgroundGradient: cardGradient(hero, 120),
       borderWidth: 0.75,
       borderColor: cardBorder(hero),
       ...heroShadow(hero)
     });
-    body = mkRow([leftHero, mkMediumCompactList(restAll, items.length)], 9, { flex: 1 });
+    body = mkRow([leftHero, mkMediumCompactList(restAll, items.length)], 8, { flex: 1 });
   }
 
   return widget(opts, [mkTitle(opts), body], [12, 13, 12, 13], 9);
 }
 
-// ---------- 大号（统一方案 B 视觉 + 列表行竖向品牌色发光进度条） ----------
+// ---------- 大号 / 特大号（统一方案 B 视觉 + 列表行竖向品牌色发光进度条） ----------
 
-function mkLargeList(restAll, totalCount, maxVisible) {
+function estPriceWidth(s) {
+  let w = 0;
+  for (const ch of String(s)) w += ch.codePointAt(0) >= 0x2E80 ? 11.5 : (ch === " " ? 3.5 : 6.8);
+  return w;
+}
+
+function mkLargeList(restAll, totalCount, maxVisible, extraLarge = false) {
   const hasOverflow = restAll.length > maxVisible;
   const visible = hasOverflow ? restAll.slice(0, maxVisible - 1) : restAll;
-  const detailed = !hasOverflow && visible.length <= 4;
+  const detailed = !hasOverflow && visible.length <= (maxVisible === 5 ? 3 : 4);
+  const maxPriceNat = visible.reduce((m, it) => Math.max(m, estPriceWidth(it.price)), 0);
+  const priceWidth = Math.max(64, Math.min(extraLarge ? 120 : 86, Math.ceil(maxPriceNat * 0.78) + 4));
   const children = [];
   for (const it of visible) {
     if (children.length) children.push(mkHDivider());
@@ -763,7 +816,7 @@ function mkLargeList(restAll, totalCount, maxVisible) {
     children.push(mkRow([
       mkVProgress(it, detailed ? 28 : 20, detailed ? 12 : 10),
       nameBlock,
-      mkFixedRight(it.price, 62, 11.5, "regular", C.secondary, { minScale: 0.74 }),
+      mkFixedRight(it.price, priceWidth, 11.5, "regular", C.secondary, { minScale: 0.70 }),
       mkFixedRight(dayShort(it.diff), 46, detailed ? 14 : 13, "bold", dayColor(it.diff), { minScale: 0.76 })
     ], 8, { flex: 1 }));
   }
@@ -786,7 +839,7 @@ function mkLargeList(restAll, totalCount, maxVisible) {
   });
 }
 
-function renderLarge(items, opts) {
+function renderLarge(items, opts, extraLarge = false) {
   const hero = items[0], restAll = items.slice(1);
   // 有未计入金额的说明时少排一行，给页脚留出空间。
   const maxVisible = opts.omitted ? 5 : 6;
@@ -798,18 +851,18 @@ function renderLarge(items, opts) {
         mkRow([mkText(datePrice(hero, true), 11.5, "regular", C.muted, { minScale: 0.76 }), mkSpacer()])
       ], 3, { flex: 1 })
     ], 12),
-    mkHProgress(hero, 272, 12)
+    mkHProgress(hero, extraLarge ? 420 : 264, 12)
   ], 8, {
     padding: [12, 13, 9, 13],
     borderRadius: 16,
-    backgroundGradient: cardGradient(hero, 260),
+    backgroundGradient: cardGradient(hero, extraLarge ? 420 : 260),
     borderWidth: 0.75,
     borderColor: cardBorder(hero),
     ...heroShadow(hero)
   });
 
   const list = restAll.length
-    ? mkLargeList(restAll, items.length, maxVisible)
+    ? mkLargeList(restAll, items.length, maxVisible, extraLarge)
     : mkCol([
       mkSpacer(),
       mkRow([mkSpacer(), mkText("当前仅配置 1 项订阅", 12.5, "regular", C.muted), mkSpacer()]),
@@ -832,7 +885,7 @@ function renderLarge(items, opts) {
   ], 14, 11);
 }
 
-// ---------- 锁屏组件（原样保留） ----------
+// ---------- 锁屏组件 ----------
 
 function renderAccessory(family, items, opts) {
   const base = children => ({ type: "widget", refreshAfter: opts.refreshIso, children });
@@ -853,10 +906,14 @@ function renderAccessory(family, items, opts) {
       mkText(name, 9, "medium", "#FFFFFFCC", { textAlign: "center" }), mkSpacer()
     ], 1, { width: 64, height: 64, alignItems: "center", padding: [0, 6], backgroundImage: ringSrc(first.hasProgress ? first.progress : null) }), mkSpacer()])]);
   }
-  const row = (it, size, weight) => mkRow([
-    mkText(it.name, size, weight, "#FFFFFF", { flex: 1 }),
-    mkRow([mkText(dayShort(it.diff), size, "semibold", "#FFFFFF", { flex: 1, textAlign: "right" })], 0, { width: 34 })
-  ], 4);
+  const row = (it, size, weight) => {
+    const digits = String(it.diff).length;
+    const dayW = digits >= 4 ? 48 : digits === 3 ? 40 : 34;
+    return mkRow([
+      mkFlexLeft(it.name, size, weight, "#FFFFFF", { minScale: 0.78 }),
+      mkFixedRight(dayShort(it.diff), dayW, size, "semibold", "#FFFFFF", { minScale: 0.76 })
+    ], 4);
+  };
   return base([
     row(first, 13.5, "semibold"), mkSpacer(1),
     mkText(error || datePrice(first), 10.5, "regular", "#FFFFFFCC"), mkSpacer(2),
@@ -866,7 +923,16 @@ function renderAccessory(family, items, opts) {
 
 function ringSrc(progress) {
   const stroke = 4.7, radius = 50 - stroke / 2 - 0.5, length = 2 * Math.PI * radius;
-  const arc = progress == null ? "" : `<circle cx='50' cy='50' r='${radius}' fill='none' stroke='white' stroke-width='${stroke}' stroke-linecap='round' stroke-dasharray='${(length * Math.max(0.015, progress)).toFixed(1)} ${length.toFixed(1)}' transform='rotate(-90 50 50)'/>`;
+  let arc = "";
+  if (progress != null && progress > 0) {
+    if (progress >= 1) {
+      arc = `<circle cx='50' cy='50' r='${radius}' fill='none' stroke='white' stroke-width='${stroke}'/>`;
+    } else {
+      // 补偿圆头线帽在两端的额外延伸，确保未满 100% 时仍留出清晰缺口。
+      const dashLen = Math.max(0.5, (length - stroke * 1.4) * progress);
+      arc = `<circle cx='50' cy='50' r='${radius}' fill='none' stroke='white' stroke-width='${stroke}' stroke-linecap='round' stroke-dasharray='${dashLen.toFixed(1)} ${length.toFixed(1)}' transform='rotate(-90 50 50)'/>`;
+    }
+  }
   return `data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><circle cx='50' cy='50' r='${radius}' fill='none' stroke='white' stroke-opacity='0.20' stroke-width='${stroke}'/>${arc}</svg>`;
 }
 
@@ -889,11 +955,11 @@ export default async function (ctx = {}) {
     }
     if (!ctx.widgetFamily) return;
     const showTotal = String(env.SHOW_TOTAL ?? "true").trim().toLowerCase() !== "false";
-    const totals = monthlyTotals(items);
+    const { totals, omitted } = monthlyTotals(items);
     const opts = {
       showTotal, totals,
       // 只有标题实际显示月均时（无配置错误且有月均），"未计入月均"的说明才有意义，否则不占大号列表的行位。
-      omitted: !errors.length && showTotal && totals.length ? items.filter(it => !it.amount || it.amount.value == null).length : 0,
+      omitted: !errors.length && showTotal && totals.length ? omitted : 0,
       errors, refreshIso: t.refreshIso
     };
     const family = String(ctx.widgetFamily);
@@ -901,7 +967,7 @@ export default async function (ctx = {}) {
     if (!items.length) return emptyWidget(opts, family === "systemSmall");
     if (family === "systemSmall") return renderSmall(items, opts);
     if (family === "systemMedium") return renderMedium(items, opts);
-    return renderLarge(items, opts);
+    return renderLarge(items, opts, family === "systemExtraLarge");
   } catch (e) {
     console.log(`[SubReminder] failed: ${e}`);
     // 此兜底不读取环境、时区或当前日期，入口任意阶段失败仍可返回组件。
