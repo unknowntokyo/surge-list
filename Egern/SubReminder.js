@@ -476,7 +476,7 @@ function mkTitle(opts) {
   ], 5, { height: 20 });
 }
 
-const widget = (opts, children, padding = [12, 13, 12, 13], gap = 9) => ({
+const widget = (opts, children, padding = [11, 13, 11, 13], gap = 8) => ({
   type: "widget", padding, gap, refreshAfter: opts.refreshIso, backgroundGradient: BG, children
 });
 
@@ -484,11 +484,12 @@ const datePrice = (it, long = false) => `${long ? `${it.month}月${it.day}日 ${
 
 // ---------- 横/竖品牌色发光圆点进度条（纯 SVG 1.1，无 rgba / # / %） ----------
 
-function hProgressSrc(progress, color, width, height = 12) {
+function hProgressSrc(progress, color, width, height = 9) {
+  const compact = height <= 9;
   const tight = height <= 10;
   const pad = tight ? 5.0 : 5.5;
-  const haloR = tight ? 4.4 : 5;
-  const dotR = tight ? 2.5 : 2.8;
+  const haloR = compact ? 4.0 : (tight ? 4.4 : 5);
+  const dotR = compact ? 2.3 : (tight ? 2.5 : 2.8);
   const cy = +(height / 2).toFixed(1);
   const span = Math.max(1, width - pad * 2);
   let active = "";
@@ -528,13 +529,12 @@ function vProgressSrc(progress, color, height, width = 12) {
   return `data:image/svg+xml,${svg}`;
 }
 
-function mkHProgress(it, width, height = 12) {
-  const src = hProgressSrc(it.hasProgress ? it.progress : null, it.color, width, height);
-  return mkRow([
-    mkSpacer(),
-    { type: "image", src, width, height },
-    mkSpacer()
-  ], 0, { height });
+function mkHProgressImg(it, width, height = 9) {
+  return { type: "image", src: hProgressSrc(it.hasProgress ? it.progress : null, it.color, width, height), width, height };
+}
+
+function mkHProgressLeft(it, width, height = 9) {
+  return mkRow([mkHProgressImg(it, width, height), mkSpacer()], 0, { height });
 }
 
 function mkVProgress(it, height, width = 12) {
@@ -542,16 +542,19 @@ function mkVProgress(it, height, width = 12) {
   return { type: "image", src, width, height };
 }
 
-function mkBigDays(it, size) {
+function mkBigDays(it, size, railH = null) {
   const digits = String(it.diff).length;
-  const fitSize = digits <= 2 ? size : Math.min(size, digits === 3 ? Math.round(size * 0.84) : Math.round(size * 0.72));
-  const digitSize = it.diff === 0 ? Math.max(18, Math.round(size * 0.76)) : fitSize;
-  const unitSize = size >= 30 ? 11.5 : 10;
-  const bottomPad = Math.max(2, Math.round(digitSize * 0.18));
+  let digitSize = size;
+  if (it.diff === 0) digitSize = Math.max(18, Math.round(size * 0.78));
+  else if (digits === 3) digitSize = size >= 27 ? Math.round(size * 0.85) : Math.min(size, 21);
+  else if (digits === 4) digitSize = Math.max(16, Math.round(size * 0.74));
+  else if (digits >= 5) digitSize = Math.max(14, Math.round(size * 0.64));
+  const unitSize = size >= 27 ? 10.5 : 10;
+  const bottomPad = size >= 27 ? 3 : 2;
   return mkRow([
     mkText(it.diff === 0 ? "今天" : it.diff, digitSize, "bold", dayColor(it.diff)),
     ...(it.diff === 0 ? [] : [mkCol([mkText("天", unitSize, "medium", C.muted)], 0, { padding: [0, 0, bottomPad, 0] })])
-  ], 2.5, { alignItems: "end" });
+  ], 2, { alignItems: "end", ...(railH != null ? { height: railH } : {}) });
 }
 
 // ---------- 空态 ----------
@@ -575,7 +578,7 @@ function emptyWidget(opts, small) {
   ], small ? 12 : [12, 13, 12, 13], 6);
 }
 
-// ---------- 小号（统一方案 B 视觉 + 横向品牌色发光进度条） ----------
+// ---------- 小号（统一 Bento 左轴视觉 + 左对齐发光进度条） ----------
 
 function renderSmall(items, opts) {
   const hero = items[0], next = items[1];
@@ -583,8 +586,8 @@ function renderSmall(items, opts) {
   const hasErr = opts.errors.length > 0;
   const subNote = hasErr ? errorSummary(opts) : rate;
   const rateRow = subNote
-    ? mkRow([mkText(subNote, 10, "medium", hasErr ? C.red : C.green, { minScale: 0.75 }), mkSpacer()], 0)
-    : mkRow([mkText(`共${items.length}项订阅`, 10, "medium", C.muted), mkSpacer()], 0);
+    ? mkRow([mkText(subNote, 10, "medium", hasErr ? C.red : C.green, { minScale: 0.75 }), mkSpacer()], 0, { height: 13, padding: [0, 5, 0, 5] })
+    : mkRow([mkText(`共${items.length}项订阅`, 10, "medium", C.muted), mkSpacer()], 0, { height: 13, padding: [0, 5, 0, 5] });
 
   const extra = items.length > 2 ? `+${items.length - 2}` : "";
   const bottom = next
@@ -593,12 +596,12 @@ function renderSmall(items, opts) {
       mkFlexLeft(next.name, 11, "medium", C.main, { minScale: 0.78 }),
       mkText(dayShort(next.diff), 11, "semibold", dayColor(next.diff)),
       ...(extra ? [mkText(extra, 9.5, "medium", C.muted)] : [])
-    ], 4.5, { height: 15 })
-    : mkRow([mkText(`每${cycleText(hero.cycle)}自动续费`, 10.5, "regular", C.muted), mkSpacer()], 0, { height: 15 });
+    ], 4.5, { height: 15, padding: [0, 5, 0, 5] })
+    : mkRow([mkText(`每${cycleText(hero.cycle)}自动续费`, 10.5, "regular", C.muted), mkSpacer()], 0, { height: 15, padding: [0, 5, 0, 5] });
 
   return {
     type: "widget",
-    padding: [9, 11, 9, 11],
+    padding: [9, 6, 9, 6],
     gap: 0,
     refreshAfter: opts.refreshIso,
     backgroundGradient: cardGradient(hero, 175),
@@ -606,43 +609,42 @@ function renderSmall(items, opts) {
       mkRow([
         { type: "image", src: "sf-symbol:bell.circle.fill", width: 13, height: 13, color: C.main },
         mkText("订阅提醒", 12, "bold", C.main),
-        mkSpacer(),
-        mkDot(hero.color, 5.5)
-      ], 4, { height: 15 }),
+        mkSpacer()
+      ], 4, { height: 15, padding: [0, 5, 0, 5] }),
       mkSpacer(1),
       rateRow,
       mkSpacer(),
-      mkBigDays(hero, 24),
+      mkRow([mkText(hero.name, 12, "semibold", C.main, { minScale: 0.78 }), mkSpacer()], 0, { height: 16, padding: [0, 5, 0, 5] }),
       mkSpacer(1),
-      mkRow([mkText(hero.name, 12, "semibold", C.main, { minScale: 0.78 }), mkSpacer()]),
+      mkRow([mkBigDays(hero, 24, 25), mkSpacer()], 0, { height: 25, padding: [0, 5, 0, 5] }),
       mkSpacer(1),
-      mkRow([mkText(datePrice(hero), 9.5, "regular", C.muted, { minScale: 0.75 }), mkSpacer()]),
-      mkSpacer(1),
-      mkHProgress(hero, 122, 10),
-      mkSpacer(3),
-      mkHDivider(),
+      mkRow([mkText(datePrice(hero), 9.5, "medium", C.secondary, { minScale: 0.75 }), mkSpacer()], 0, { height: 13, padding: [0, 5, 0, 5] }),
+      mkSpacer(2),
+      mkHProgressLeft(hero, 132, 9),
+      mkSpacer(),
+      mkRow([mkCol([], 0, { flex: 1, height: 0.5, backgroundColor: C.divider })], 0, { height: 0.5, padding: [0, 5, 0, 5] }),
       mkSpacer(3),
       bottom
     ]
   };
 }
 
-// ---------- 中号（方案 B：1/2/3/4/5+ 条全自适应 Bento 卡片网格） ----------
+// ---------- 中号（设计 1：1+2 苹果 Bento 黄金构图 + 全条目自适应） ----------
 
 function mkMediumPanorama(hero) {
   const kv = (k, v, bold = false, mutedVal = false) => mkRow([
     mkText(k, 10.5, "regular", C.muted),
     mkSpacer(),
     mkText(v, 11.5, bold ? "semibold" : "medium", mutedVal ? C.muted : C.main, { textAlign: "right", minScale: 0.75 })
-  ], 2);
+  ], 2, { height: 16 });
   const amountVal = hero.amount ? hero.amount.text : "未填";
   return mkRow([
     mkCol([
-      mkRow([mkDot(hero.color, 6), mkFlexLeft(hero.name, 13.5, "semibold", C.main, { minScale: 0.78 })], 6),
+      mkRow([mkText(hero.name, 13.5, "semibold", C.main, { minScale: 0.78 }), mkSpacer()], 0, { height: 17, padding: [0, 5, 0, 5] }),
       mkSpacer(),
-      mkBigDays(hero, 32),
-      mkSpacer(3),
-      mkHProgress(hero, 126, 10)
+      mkRow([mkBigDays(hero, 32, 32), mkSpacer()], 0, { height: 32, padding: [0, 5, 0, 5] }),
+      mkSpacer(5),
+      mkHProgressLeft(hero, 132, 9)
     ], 0, { flex: 1 }),
     mkVDivider(),
     mkCol([
@@ -656,7 +658,7 @@ function mkMediumPanorama(hero) {
     ], 0, { width: 118 })
   ], 12, {
     flex: 1,
-    padding: [9, 12, 9, 12],
+    padding: [10, 12, 7, 7],
     borderRadius: 14,
     backgroundGradient: cardGradient(hero, 260),
     borderWidth: 0.75,
@@ -674,8 +676,8 @@ function mkMediumCompactList(restAll, totalCount) {
     children.push(mkRow([
       mkDot(it.color, 5),
       mkFlexLeft(it.name, 12, "medium", C.main, { minScale: 0.75 }),
-      mkFixedRight(dayShort(it.diff), 34, 11.5, "semibold", dayColor(it.diff), { minScale: 0.72 }),
-      mkFixedRight(it.price, 50, 10.5, "regular", C.muted, { minScale: 0.62 })
+      mkFixedRight(it.price, 50, 10.5, "regular", C.muted, { minScale: 0.62 }),
+      mkFixedRight(dayShort(it.diff), 34, 11.5, "bold", dayColor(it.diff), { minScale: 0.72 })
     ], 4, { flex: 1 }));
   }
   if (hasOverflow) {
@@ -688,7 +690,7 @@ function mkMediumCompactList(restAll, totalCount) {
   }
   return mkCol(children, 0, {
     flex: 1,
-    padding: [4, 8, 4, 8],
+    padding: [4, 9, 4, 9],
     borderRadius: 14,
     backgroundColor: C.panelBg,
     borderWidth: 0.75,
@@ -702,18 +704,18 @@ function renderMedium(items, opts) {
   if (items.length === 1) {
     body = mkMediumPanorama(items[0]);
   } else if (items.length === 2) {
-    // 左右主次双卡（28:25 == 1.12:1）
+    // 左右主次宽卡（28:25 == 1.12:1）
     body = mkRow(items.map((it, idx) => mkCol([
-      mkRow([mkDot(it.color, 6), mkFlexLeft(it.name, 13, "semibold", C.main, { minScale: 0.78 })], 6),
+      mkRow([mkText(it.name, 12.5, "semibold", C.main, { minScale: 0.78 }), mkSpacer()], 0, { height: 16, padding: [0, 5, 0, 5] }),
       mkSpacer(),
-      mkBigDays(it, idx === 0 ? 28 : 24),
-      mkSpacer(1),
-      mkRow([mkText(datePrice(it), 10.5, "regular", C.muted, { minScale: 0.75 }), mkSpacer()]),
-      mkSpacer(2),
-      mkHProgress(it, idx === 0 ? 126 : 110, 10)
+      mkRow([mkBigDays(it, 26, 27), mkSpacer()], 0, { height: 27, padding: [0, 5, 0, 5] }),
+      mkSpacer(),
+      mkRow([mkText(datePrice(it), 10.5, "medium", C.secondary, { minScale: 0.75 }), mkSpacer()], 0, { height: 14, padding: [0, 5, 0, 5] }),
+      mkSpacer(4),
+      mkHProgressLeft(it, idx === 0 ? 140 : 124, 9)
     ], 0, {
       flex: idx === 0 ? 28 : 25,
-      padding: [7, 9, 5, 9],
+      padding: [9, 5, 6, 5],
       borderRadius: 14,
       backgroundGradient: idx === 0 ? cardGradient(it, 145) : subtleCardGradient(it, 125),
       borderWidth: 0.75,
@@ -721,41 +723,69 @@ function renderMedium(items, opts) {
       ...(idx === 0 ? heroShadow(it) : subShadow)
     })), 9, { flex: 1 });
   } else if (items.length === 3) {
-    // 三列主次竖卡（59:50:50 == 1.18:1:1）
-    body = mkRow(items.map((it, idx) => mkCol([
-      mkRow([mkDot(it.color, 5.5), mkFlexLeft(it.name, idx === 0 ? 12 : 11.5, "semibold", C.main, { minScale: 0.76 })], 5),
+    // 1+2 苹果 Bento 黄金构图：左 1 方主卡 + 右 2 两行横条进度卡
+    const hero = items[0], rightItems = items.slice(1);
+    const leftHero = mkCol([
+      mkRow([mkText(hero.name, 12.5, "semibold", C.main, { minScale: 0.78 }), mkSpacer()], 0, { height: 16, padding: [0, 5, 0, 5] }),
       mkSpacer(),
-      mkBigDays(it, idx === 0 ? 24 : 19),
-      mkSpacer(1),
-      mkRow([mkText(`${it.month}/${it.day}`, 10, "regular", C.muted), mkSpacer()]),
-      mkRow([mkText(it.price, 10.5, idx === 0 ? "semibold" : "medium", C.secondary, { minScale: 0.74 }), mkSpacer()]),
-      mkSpacer(1),
-      mkHProgress(it, idx === 0 ? 84 : 70, 10)
+      mkRow([mkBigDays(hero, 27, 28), mkSpacer()], 0, { height: 28, padding: [0, 5, 0, 5] }),
+      mkSpacer(),
+      mkRow([mkText(datePrice(hero), 10, "medium", C.secondary, { minScale: 0.74 }), mkSpacer()], 0, { height: 13, padding: [0, 5, 0, 5] }),
+      mkSpacer(4),
+      mkHProgressLeft(hero, 106, 9)
     ], 0, {
-      flex: idx === 0 ? 59 : 50,
-      padding: idx === 0 ? [5, 8, 4, 8] : [5, 7, 4, 7],
-      borderRadius: 13,
-      backgroundGradient: idx === 0 ? cardGradient(it, 120) : subtleCardGradient(it, 105),
+      width: 116,
+      padding: [9, 5, 6, 5],
+      borderRadius: 14,
+      backgroundGradient: cardGradient(hero, 140),
       borderWidth: 0.75,
-      borderColor: idx === 0 ? cardBorder(it) : C.panelBorder,
-      ...(idx === 0 ? heroShadow(it) : subShadow)
-    })), 8, { flex: 1 });
-  } else if (items.length === 4) {
-    // 2×2 四宫格微卡：左侧竖向品牌色发光圆点进度条，临期纯字无胶囊
-    const mkTile = (it, isFirst) => mkCol([
+      borderColor: cardBorder(hero),
+      ...heroShadow(hero)
+    });
+    const rightCol = mkCol(rightItems.map(it => mkCol([
       mkSpacer(),
       mkRow([
-        mkVProgress(it, 28, 12),
-        mkCol([
-          mkRow([mkDot(it.color, 5), mkFlexLeft(it.name, 11.5, "semibold", C.main, { minScale: 0.75 })], 4.5),
-          mkRow([mkText(datePrice(it), 10, "regular", C.muted, { minScale: 0.72 }), mkSpacer()])
-        ], 2, { flex: 1 }),
-        mkText(dayShort(it.diff), 12.5, "bold", dayColor(it.diff), { textAlign: "right", minScale: 0.78 })
-      ], 5),
+        mkText(it.name, 12.5, "semibold", C.main, { minScale: 0.76 }),
+        mkText(`${it.month}/${it.day}`, 10, "regular", C.muted),
+        mkSpacer(),
+        mkText(dayShort(it.diff), 13.5, "bold", dayColor(it.diff), { textAlign: "right", minScale: 0.78 })
+      ], 5, { height: 15, padding: [0, 0, 0, 5] }),
+      mkSpacer(3.5),
+      mkRow([
+        mkHProgressImg(it, 92, 9),
+        mkSpacer(),
+        mkText(it.price, 10.5, "medium", C.secondary, { textAlign: "right", minScale: 0.72 })
+      ], 6, { height: 13.5 }),
       mkSpacer()
     ], 0, {
       flex: 1,
-      padding: [5, 8, 5, 6],
+      padding: [5, 10, 5, 5],
+      borderRadius: 13,
+      backgroundGradient: subtleCardGradient(it, 155),
+      borderWidth: 0.75,
+      borderColor: C.panelBorder,
+      ...subShadow
+    })), 7, { flex: 1 });
+    body = mkRow([leftHero, rightCol], 8, { flex: 1 });
+  } else if (items.length === 4) {
+    // 2×2 四宫格横条卡：与 3 条右卡同源的两行横向进度条语法
+    const mkTile = (it, isFirst) => mkCol([
+      mkSpacer(),
+      mkRow([
+        mkText(it.name, 11.5, "semibold", C.main, { minScale: 0.76 }),
+        mkSpacer(),
+        mkText(dayShort(it.diff), 12.5, "bold", dayColor(it.diff), { textAlign: "right", minScale: 0.78 })
+      ], 4, { height: 15, padding: [0, 0, 0, 5] }),
+      mkSpacer(3.5),
+      mkRow([
+        mkHProgressImg(it, 68, 9),
+        mkSpacer(),
+        mkText(it.price, 10, "medium", C.secondary, { textAlign: "right", minScale: 0.70 })
+      ], 5, { height: 13 }),
+      mkSpacer()
+    ], 0, {
+      flex: 1,
+      padding: [5, 9, 5, 4],
       borderRadius: 12,
       ...(isFirst
         ? { backgroundGradient: cardGradient(it, 130), borderColor: cardBorder(it), ...heroShadow(it) }
@@ -767,21 +797,21 @@ function renderMedium(items, opts) {
       mkRow([mkTile(items[2], false), mkTile(items[3], false)], 7, { flex: 1 })
     ], 7, { flex: 1 });
   } else {
-    // ≥5 条：左主卡（100pt 给右列表留足名称宽）+ 右等高定宽紧凑列表（超 5 条底部显余量）
+    // ≥5 条：左主卡（104pt 统一左轴语法）+ 右等高定宽紧凑列表（超 5 条底部显余量）
     const hero = items[0], restAll = items.slice(1);
     const leftHero = mkCol([
-      mkRow([mkBigDays(hero, 26), mkSpacer(), mkDot(hero.color, 5.5)], 3, { alignItems: "start" }),
-      mkSpacer(3),
-      mkRow([mkText(hero.name, 12.5, "semibold", C.main, { minScale: 0.76 }), mkSpacer()]),
-      mkSpacer(1),
-      mkRow([mkText(datePrice(hero), 10, "regular", C.muted, { minScale: 0.72 }), mkSpacer()]),
+      mkRow([mkText(hero.name, 12, "semibold", C.main, { minScale: 0.76 }), mkSpacer()], 0, { height: 15, padding: [0, 5, 0, 5] }),
       mkSpacer(),
-      mkHProgress(hero, 82, 10)
+      mkRow([mkBigDays(hero, 25, 26), mkSpacer()], 0, { height: 26, padding: [0, 5, 0, 5] }),
+      mkSpacer(),
+      mkRow([mkText(datePrice(hero), 9.5, "medium", C.secondary, { minScale: 0.72 }), mkSpacer()], 0, { height: 13, padding: [0, 5, 0, 5] }),
+      mkSpacer(4),
+      mkHProgressLeft(hero, 94, 9)
     ], 0, {
-      width: 100,
-      padding: [7, 8, 5, 8],
+      width: 104,
+      padding: [8, 5, 5, 5],
       borderRadius: 14,
-      backgroundGradient: cardGradient(hero, 120),
+      backgroundGradient: cardGradient(hero, 125),
       borderWidth: 0.75,
       borderColor: cardBorder(hero),
       ...heroShadow(hero)
@@ -789,10 +819,10 @@ function renderMedium(items, opts) {
     body = mkRow([leftHero, mkMediumCompactList(restAll, items.length)], 8, { flex: 1 });
   }
 
-  return widget(opts, [mkTitle(opts), body], [12, 13, 12, 13], 9);
+  return widget(opts, [mkTitle(opts), body], [11, 13, 11, 13], 8);
 }
 
-// ---------- 大号 / 特大号（统一方案 B 视觉 + 列表行竖向品牌色发光进度条） ----------
+// ---------- 大号 / 特大号（统一 Bento 视觉 + 列表行竖向品牌色发光进度条） ----------
 
 function estPriceWidth(s) {
   let w = 0;
@@ -810,8 +840,8 @@ function mkLargeList(restAll, totalCount, maxVisible, extraLarge = false) {
   for (const it of visible) {
     if (children.length) children.push(mkHDivider());
     const nameBlock = mkCol([
-      mkRow([mkDot(it.color, 5), mkFlexLeft(it.name, detailed ? 13.5 : 12.5, "semibold", C.main, { minScale: 0.78 })], 5),
-      ...(detailed ? [mkRow([mkSpacer(10), mkText(`${it.month}月${it.day}日 ${it.week}`, 10.5, "regular", C.muted), mkSpacer()])] : [])
+      mkRow([mkText(it.name, detailed ? 13.5 : 12.5, "semibold", C.main, { minScale: 0.78 }), mkSpacer()], 0, { height: detailed ? 18 : 17 }),
+      ...(detailed ? [mkRow([mkText(`${it.month}月${it.day}日 ${it.week}`, 10.5, "regular", C.muted), mkSpacer()], 0, { height: 14 })] : [])
     ], detailed ? 2 : 0, { flex: 1 });
     children.push(mkRow([
       mkVProgress(it, detailed ? 28 : 20, detailed ? 12 : 10),
@@ -845,15 +875,16 @@ function renderLarge(items, opts, extraLarge = false) {
   const maxVisible = opts.omitted ? 5 : 6;
   const heroCard = mkCol([
     mkRow([
-      mkBigDays(hero, 40),
+      mkBigDays(hero, 38, 38),
       mkCol([
-        mkRow([mkDot(hero.color, 6), mkFlexLeft(hero.name, 16, "bold", C.main, { minScale: 0.78 })], 6),
-        mkRow([mkText(datePrice(hero, true), 11.5, "regular", C.muted, { minScale: 0.76 }), mkSpacer()])
-      ], 3, { flex: 1 })
-    ], 12),
-    mkHProgress(hero, extraLarge ? 420 : 264, 12)
-  ], 8, {
-    padding: [12, 13, 9, 13],
+        mkRow([mkText(hero.name, 15.5, "bold", C.main, { minScale: 0.78 }), mkSpacer()], 0, { height: 18 }),
+        mkRow([mkText(`${hero.month}月${hero.day}日 ${hero.week}`, 11, "regular", C.muted), mkSpacer()], 0, { height: 14 }),
+        mkRow([mkText(hero.price, 12, "semibold", C.secondary, { minScale: 0.76 }), mkSpacer()], 0, { height: 15 })
+      ], 1, { flex: 1 })
+    ], 12, { padding: [0, 5, 0, 5] }),
+    mkHProgressLeft(hero, extraLarge ? 420 : 274, 10)
+  ], 7, {
+    padding: [11, 8, 8, 8],
     borderRadius: 16,
     backgroundGradient: cardGradient(hero, extraLarge ? 420 : 260),
     borderWidth: 0.75,
@@ -912,7 +943,7 @@ function renderAccessory(family, items, opts) {
     return mkRow([
       mkFlexLeft(it.name, size, weight, "#FFFFFF", { minScale: 0.78 }),
       mkFixedRight(dayShort(it.diff), dayW, size, "semibold", "#FFFFFF", { minScale: 0.76 })
-    ], 4);
+    ], 4, { height: size >= 13 ? 17 : 15 });
   };
   return base([
     row(first, 13.5, "semibold"), mkSpacer(1),
