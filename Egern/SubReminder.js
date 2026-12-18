@@ -1,10 +1,11 @@
 /**
  * 订阅提醒：Egern 小组件 / 定时提醒。
  * 支持桌面小、中、大号及三种锁屏组件，按剩余天数排序。
+ * 桌面小/中/大号统一采用自适应卡片网格与随品牌色联动的发光圆点进度条（横/竖同源 SVG）。
  *
  * SUB_1～SUB_20：名称|日期|金额|周期|颜色，中间字段留空即用默认值。
  * 日期：D 仅用于每月第D天；YYYY/M/D 为原始扣费锚点（1970～2100）。
- * 月末/闰日保留原始日号，勿用被钳制的2/28代替1/31或2/29；未来首期不显示进度。
+ * 月末/闰日保留原始日号，勿用被钳制的2/28代替1/31或2/29；未来首期不显示进度点。
  * 金额：可选，条目与通知原样显示；月均支持非负数、.99、规范千分位和前/后缀币种。
  * 周期：默认1M；支持1M/3M/1Y/30D及月/年/3个月/30天，上限120M/10Y/3660D。
  * 颜色：可选#RRGGBB，未填时按品牌或名称取色。
@@ -54,10 +55,15 @@ const BRANDS = [
 const FALLBACK_COLORS = ["#FF9500", "#34C759", "#30B0C7", "#AF52DE", "#FF2D55", "#5856D6"];
 
 const C = {
-  main: { light: "#20232B", dark: "#F3F4F6" },
-  muted: { light: "#626875", dark: "#A4A9B3" },
-  red: { light: "#B42318", dark: "#FF8078" },
-  orange: { light: "#A94F0A", dark: "#FFBD66" }
+  main: { light: "#1C1E26", dark: "#F5F6F8" },
+  secondary: { light: "#4B5160", dark: "#C4C8D2" },
+  muted: { light: "#5E6472", dark: "#A0A6B4" },
+  red: { light: "#D92D20", dark: "#FF6B63" },
+  orange: { light: "#C45A08", dark: "#FFB340" },
+  green: { light: "#34C759", dark: "#30D158" },
+  panelBg: { light: "rgba(28, 30, 38, 0.036)", dark: "rgba(255, 255, 255, 0.045)" },
+  panelBorder: { light: "rgba(28, 30, 38, 0.075)", dark: "rgba(255, 255, 255, 0.08)" },
+  divider: { light: "rgba(28, 30, 38, 0.08)", dark: "rgba(255, 255, 255, 0.08)" }
 };
 
 const DAY_MS = 86400000;
@@ -103,6 +109,10 @@ function brandColor(name) {
 }
 
 const hexRgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+const rgba = (hex, alpha) => {
+  const [r, g, b] = hexRgb(hex);
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+};
 
 // ---------- 解析配置 ----------
 
@@ -266,7 +276,7 @@ function notifyIfNeeded(ctx, items, remindDays, todayMs) {
     dirty = true;
   }
   const todayIso = isoOf(todayMs);
-  // 已修改：只按日期清理过期记录，不按当前实例的订阅列表删除，避免多个小组件实例互删去重记录。
+  // 只按日期清理过期记录，不按当前实例的订阅列表删除，避免多个小组件实例互删去重记录。
   for (const key of Object.keys(state)) {
     const m = key.match(/^(SUB_\d+)@(\d{4}-\d{2}-\d{2})@(\d+)$/);
     if (!m || m[2] < todayIso || Number(m[3]) > 60 || !Number.isFinite(state[key]) || state[key] < 0) {
@@ -299,27 +309,56 @@ function notifyIfNeeded(ctx, items, remindDays, todayMs) {
 
 const mkText = (text, size, weight, color, opts = {}) => ({
   type: "text", text: String(text ?? ""), font: { size, weight }, textColor: color,
-  maxLines: 1, minScale: 0.85, ...opts
+  maxLines: 1, minScale: 0.82, ...opts
 });
 const mkRow = (children, gap = 0, opts = {}) => ({ type: "stack", direction: "row", alignItems: "center", gap, children, ...opts });
 const mkCol = (children, gap = 0, opts = {}) => ({ type: "stack", direction: "column", alignItems: "start", gap, children, ...opts });
 const mkSpacer = length => length != null ? { type: "spacer", length } : { type: "spacer" };
+
+// Egern 会把直接带 flex 的文本居中；左对齐弹性文本与定宽右对齐文本一律由容器承接宽度。
+const mkFlexLeft = (text, size, weight, color, opts = {}) =>
+  mkRow([mkText(text, size, weight, color, opts), mkSpacer()], 0, { flex: 1 });
+const mkFixedRight = (text, width, size, weight, color, opts = {}) =>
+  mkRow([mkSpacer(), mkText(text, size, weight, color, { textAlign: "right", ...opts })], 0, { width });
+
+const mkHDivider = () => mkRow([mkCol([], 0, { flex: 1, height: 0.5, backgroundColor: C.divider })], 0, { height: 0.5 });
+const mkVDivider = () => mkCol([mkSpacer()], 0, { width: 1, backgroundColor: C.divider });
+const mkDot = (color, size = 5.5) => ({
+  type: "stack", width: size, height: size, borderRadius: size / 2, backgroundColor: accentColor(color), children: []
+});
+
 const BG = {
-  type: "linear", colors: [{ light: "#FFFFFF", dark: "#1C1C1E" }, { light: "#F2F2F7", dark: "#0C0C0E" }],
-  startPoint: { x: 0, y: 0 }, endPoint: { x: 1, y: 1 }
+  type: "linear",
+  colors: [{ light: "#FFFFFF", dark: "#1E1F24" }, { light: "#F2F3F7", dark: "#121316" }],
+  startPoint: { x: 0, y: 0 },
+  endPoint: { x: 1, y: 1 }
 };
+
 const mix = (brand, base, ratio) => {
   const a = hexRgb(brand), b = hexRgb(base);
   return "#" + a.map((v, i) => Math.round(v * ratio + b[i] * (1 - ratio)).toString(16).padStart(2, "0")).join("").toUpperCase();
 };
-const tinted = (color, lightRatio, darkRatio) => ({ light: mix(color, "#FAF6F2", lightRatio), dark: mix(color, "#1B1D22", darkRatio) });
-const luminance = color => hexRgb(color).map(v => v / 255).reduce((sum, v, i) => sum + [0.2126, 0.7152, 0.0722][i] * (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4), 0);
+const luminance = color => hexRgb(color).map(v => v / 255).reduce(
+  (sum, v, i) => sum + [0.2126, 0.7152, 0.0722][i] * (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4), 0
+);
+
+// 统一亮度保护色：供色点、卡片细描边与单字符串内联 SVG 在深/浅双色下同色且清晰可见。
+function accentColor(hex) {
+  let c = hex;
+  if (luminance(c) < 0.14) {
+    for (let r = 0.08; r <= 0.72 && luminance(c) < 0.16; r += 0.04) c = mix("#FFFFFF", hex, r);
+  } else if (luminance(c) > 0.72) {
+    for (let r = 0.08; r <= 0.72 && luminance(c) > 0.68; r += 0.04) c = mix("#6E7482", hex, r);
+  }
+  return c;
+}
+
 function surfaceTint(color, lightRatio, darkRatio) {
   const result = {};
-  for (const [mode, base, ratio] of [["light", "#FAF6F2", lightRatio], ["dark", "#1B1D22", darkRatio]]) {
+  for (const [mode, base, ratio] of [["light", "#FAF6F2", lightRatio], ["dark", "#1B1D24", darkRatio]]) {
     const text = luminance(C.muted[mode]);
     let strength = ratio, background = mix(color, base, strength);
-    // Netflix等深色和自定义黑/白色不应降低小号次文字的可读性。
+    // 深色品牌色或自定义极端色不应降低次文字的可读性。
     while ((Math.max(text, luminance(background)) + 0.05) / (Math.min(text, luminance(background)) + 0.05) < 4.5 && strength > 0) {
       strength = Math.max(0, strength - 0.01);
       background = mix(color, base, strength);
@@ -328,197 +367,443 @@ function surfaceTint(color, lightRatio, darkRatio) {
   }
   return result;
 }
-const cardGradient = it => ({ type: "linear", colors: [surfaceTint(it.color, 0.15, 0.17), surfaceTint(it.color, 0.035, 0.055)], startPoint: { x: 0, y: 0 }, endPoint: { x: 1, y: 1 } });
+
+const cardGradient = it => ({
+  type: "linear",
+  colors: [surfaceTint(it.color, 0.14, 0.22), surfaceTint(it.color, 0.04, 0.08)],
+  startPoint: { x: 0, y: 0 },
+  endPoint: { x: 1, y: 1 }
+});
+const subtleCardGradient = it => ({
+  type: "linear",
+  colors: [surfaceTint(it.color, 0.06, 0.08), surfaceTint(it.color, 0.02, 0.03)],
+  startPoint: { x: 0, y: 0 },
+  endPoint: { x: 1, y: 1 }
+});
+const cardBorder = it => {
+  const c = accentColor(it.color);
+  return { light: rgba(c, 0.18), dark: rgba(c, 0.28) };
+};
 const dayColor = diff => diff <= 1 ? C.red : diff <= 3 ? C.orange : C.main;
 const errorSummary = opts => `${opts.errors.length}项配置有误`;
-const mkDot = color => ({ type: "stack", width: 5, height: 5, borderRadius: 2.5, backgroundColor: color, children: [] });
-// 双币种的小号标题使用独立金额行，完整显示同一种汇总样式。
-const smallHasRateRow = opts => opts.showTotal && !opts.errors.length && opts.totals.length > 1;
-function mkSmallTitle(count, opts) {
-  const monthly = monthlyRateText(opts);
-  const note = opts.errors.length ? errorSummary(opts) : monthly || `共${count}项`;
-  const color = opts.errors.length ? C.red : monthly ? { light: "#34C759", dark: "#30D158" } : C.muted;
-  const title = mkRow([
-    { type: "image", src: "sf-symbol:bell.circle.fill", width: 14, height: 14, color: C.main },
-    mkText("订阅提醒", 12.5, "heavy", C.main)
-  ], 4);
-  // 将弹性宽度交给容器，用前置spacer推到右边界，避免flex文本在分配宽度内居中。
-  const amount = mkText(note, 10, "medium", color, { textAlign: "right" });
-  if (smallHasRateRow(opts)) return mkCol([
-    mkRow([title, mkSpacer()], 0, { height: 16 }),
-    mkRow([mkSpacer(), amount], 0, { height: 14 })
-  ], 1, { height: 31 });
-  return mkRow([title, mkRow([mkSpacer(), amount], 0, { flex: 1 })], 6, { height: 16 });
-}
-function mkTitle(count, opts, small = false) {
-  if (small) return mkSmallTitle(count, opts);
-  // 中/大号只显示按币种分别折算的"金额/月"；关闭汇总或无金额时不回退显示总项数。
-  const rate = monthlyRateText(opts);
-  const note = opts.errors.length ? errorSummary(opts) : rate;
-  return mkRow([
-    { type: "image", src: "sf-symbol:bell.circle.fill", width: 16, height: 16, color: C.main },
-    mkText("订阅提醒", 15, "heavy", C.main), mkSpacer(),
-    ...(note ? [mkText(note, 12.5, "medium", opts.errors.length ? C.red : { light: "#34C759", dark: "#30D158" }, { textAlign: "right" })] : [])
-  ], 6);
-}
-const widget = (opts, children) => ({ type: "widget", padding: 12, refreshAfter: opts.refreshIso, backgroundGradient: BG, children });
-const datePrice = (it, long = false) => `${long ? `${it.month}月${it.day}日 ${it.week}` : `${it.month}/${it.day}`} · ${it.price}`;
 
-// 主卡中最多一条细进度条；首期锚点在未来时不产生进度节点。
-function mkProgress(it) {
-  if (!it.hasProgress) return [];
-  const p = Math.round(it.progress * 100);
-  const bar = (flex, color) => ({ type: "stack", direction: "row", flex, height: 3, borderRadius: 1.5, backgroundColor: color, children: [] });
-  const fill = tinted(it.color, 0.78, 0.85), track = tinted(it.color, 0.22, 0.30);
-  return [mkRow(p <= 0 ? [bar(1, track)] : p >= 100 ? [bar(1, fill)] : [bar(p, fill), bar(100 - p, track)], 0, { height: 3 })];
-}
-function mkBigDays(it, size) {
-  const digits = String(it.diff).length;
-  const fitSize = digits <= 2 ? size : Math.min(size, { 3: 29, 4: 24 }[digits] || 20);
-  const digitSize = it.diff === 0 ? Math.round(size * 0.72) : fitSize;
-  return mkRow([
-    mkText(it.diff === 0 ? "今天" : it.diff, digitSize, "bold", dayColor(it.diff)),
-    ...(it.diff === 0 ? [] : [mkCol([mkText("天", 12, "medium", C.muted)], 0, { padding: [0, 0, Math.round(digitSize * 0.24 - 2), 0] })])
-  ], 3, { alignItems: "end" });
-}
-const mkNextDays = it => mkRow([
-  mkSpacer(), mkText(dayShort(it.diff), 12, "semibold", dayColor(it.diff))
-], 0, { width: 32 });
-
-// 中号三列：天数/价格右对齐，每行26pt，列间空白等分剩余宽度。
-function mkMediumList(items) {
-  const rowHeight = 26;
-  const height = items.length * rowHeight;
-  const column = (makeCell, alignItems) => mkCol(items.map(makeCell), 0, { alignItems, height });
-  const cell = text => mkRow([text], 0, { height: rowHeight });
-  const equalSpace = () => ({ type: "spacer", flex: 1 });
-  return mkRow([
-    column(it => mkRow([mkDot(it.color), mkSpacer(7), mkText(it.name, 13, "medium", C.main)], 0, { height: rowHeight }), "start"),
-    equalSpace(),
-    column(it => cell(mkText(dayShort(it.diff), 13, "semibold", dayColor(it.diff), { textAlign: "right" })), "end"),
-    equalSpace(),
-    column(it => cell(mkText(it.price, 12, "regular", C.muted, { textAlign: "right" })), "end")
-  ], 0, { height: 104, alignItems: "start", flex: 1 });
-}
-// 大号按纵向余量等分各行，行内三列权重为2:1:1。
-// 四条以内显示续费日期，更多条目采用单行。
-function mkLargeList(items) {
-  const detailed = items.length <= 4;
-  const children = [];
-  for (const it of items) {
-    if (children.length) children.push(mkRow([mkCol([], 0, {
-      flex: 1, height: 1, backgroundColor: { light: "#E6E7EC", dark: "#303238" }
-    })], 0, { height: 1 }));
-    const name = mkCol([
-      mkRow([mkDot(it.color), mkSpacer(7), mkText(it.name, detailed ? 14 : 13, "medium", C.main), mkSpacer()]),
-      ...(detailed ? [mkRow([mkSpacer(12), mkText(`${it.month}/${it.day} ${it.week}`, 10.5, "regular", C.muted), mkSpacer()])] : [])
-    ], detailed ? 3 : 0, { flex: 2 });
-    const days = mkCol([mkRow([mkText(dayShort(it.diff), detailed ? 15 : 13, "semibold", dayColor(it.diff))])], 0, { flex: 1, alignItems: "center" });
-    // 价格列用前置空白推至整行右端，与标题共用根容器的右内边距。
-    const price = mkRow([mkSpacer(), mkText(it.price, detailed ? 13 : 12, "regular", C.muted, { textAlign: "right" })], 0, { flex: 1 });
-    children.push(mkRow([name, days, price], 8, { flex: 1 }));
-  }
-  return mkCol(children, 0, { flex: 1 });
-}
 function monthlyRateText(opts) {
   if (!opts.showTotal || !opts.totals.length) return "";
-  // 三种桌面尺寸统一为$84.90 + ¥120/月，两币种均显示，不换汇。
-  // 加号两侧各一个空格，/月两侧无空格；其他货币代码保留必要的内部空格。
   const values = opts.totals.map(value => value.trim());
   const visible = values.slice(0, 2).join(" + ");
   const more = values.length > 2 ? ` +${values.length - 2}` : "";
   return `${visible}/月${more}`;
 }
 
-function emptyWidget(opts, small) {
-  return widget(opts, [
-    mkTitle(0, opts, small), mkSpacer(12), mkSpacer(),
-    mkRow([mkText(opts.errors.length ? errorSummary(opts) : "还没有订阅", 15, "semibold", opts.errors.length ? C.red : C.main), mkSpacer()]),
-    mkSpacer(4), mkRow([mkText("在模块中配置 SUB_1～SUB_20", 11, "regular", C.muted, { maxLines: 2 }), mkSpacer()]), mkSpacer()
-  ]);
+function mkTitle(opts) {
+  const rate = monthlyRateText(opts);
+  const note = opts.errors.length ? errorSummary(opts) : rate;
+  return mkRow([
+    { type: "image", src: "sf-symbol:bell.circle.fill", width: 15, height: 15, color: C.main },
+    mkText("订阅提醒", 14.5, "bold", C.main),
+    ...(note
+      ? [mkRow([
+        mkSpacer(),
+        mkText(note, 12.5, "medium", opts.errors.length ? C.red : C.green, { textAlign: "right", minScale: 0.72 })
+      ], 0, { flex: 1 })]
+      : [mkSpacer()])
+  ], 5, { height: 20 });
 }
 
-// 小号：倒计时、名称和日期共用水平中心；标题与底部下一项独立排布。
+const widget = (opts, children, padding = [12, 13, 12, 13], gap = 9) => ({
+  type: "widget", padding, gap, refreshAfter: opts.refreshIso, backgroundGradient: BG, children
+});
+
+const datePrice = (it, long = false) => `${long ? `${it.month}月${it.day}日 ${it.week}` : `${it.month}/${it.day}`} · ${it.price}`;
+
+// ---------- 横/竖品牌色发光圆点进度条（纯 SVG 1.1，无 rgba / # / %） ----------
+
+function hProgressSrc(progress, color, width, height = 12) {
+  const tight = height <= 10;
+  const pad = tight ? 5.0 : 5.5;
+  const haloR = tight ? 4.4 : 5;
+  const dotR = tight ? 2.5 : 2.8;
+  const cy = +(height / 2).toFixed(1);
+  const span = Math.max(1, width - pad * 2);
+  let active = "";
+  if (progress != null) {
+    const [r, g, b] = hexRgb(accentColor(color));
+    const p = Math.min(1, Math.max(0, progress));
+    const px = +(pad + span * p).toFixed(1);
+    const fill = px > pad
+      ? `<line x1='${pad}' y1='${cy}' x2='${px}' y2='${cy}' stroke='rgb(${r},${g},${b})' stroke-opacity='0.55' stroke-width='2' stroke-linecap='round'/>`
+      : "";
+    active = `${fill}<circle cx='${px}' cy='${cy}' r='${haloR}' fill='rgb(${r},${g},${b})' fill-opacity='0.28'/><circle cx='${px}' cy='${cy}' r='${dotR}' fill='rgb(${r},${g},${b})'/>`;
+  }
+  const svg = `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 ${width} ${height}'><line x1='${pad}' y1='${cy}' x2='${+(width - pad).toFixed(1)}' y2='${cy}' stroke='rgb(142,142,147)' stroke-opacity='0.32' stroke-width='2' stroke-linecap='round'/>${active}</svg>`;
+  return `data:image/svg+xml,${svg}`;
+}
+
+function vProgressSrc(progress, color, height, width = 12) {
+  const compact = height < 24;
+  const pad = compact ? 4.0 : 4.8;
+  const cx = +(width / 2).toFixed(1);
+  const span = Math.max(1, height - pad * 2);
+  const trackW = compact ? 1.6 : 1.8;
+  const haloR = compact ? 3.6 : 4.3;
+  const dotR = compact ? 2.0 : 2.4;
+  const bottom = +(height - pad).toFixed(1);
+  let active = "";
+  if (progress != null) {
+    const [r, g, b] = hexRgb(accentColor(color));
+    const p = Math.min(1, Math.max(0, progress));
+    const py = +(bottom - span * p).toFixed(1);
+    const fill = py < bottom
+      ? `<line x1='${cx}' y1='${bottom}' x2='${cx}' y2='${py}' stroke='rgb(${r},${g},${b})' stroke-opacity='0.55' stroke-width='${trackW}' stroke-linecap='round'/>`
+      : "";
+    active = `${fill}<circle cx='${cx}' cy='${py}' r='${haloR}' fill='rgb(${r},${g},${b})' fill-opacity='0.28'/><circle cx='${cx}' cy='${py}' r='${dotR}' fill='rgb(${r},${g},${b})'/>`;
+  }
+  const svg = `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 ${width} ${height}'><line x1='${cx}' y1='${pad}' x2='${cx}' y2='${bottom}' stroke='rgb(142,142,147)' stroke-opacity='0.32' stroke-width='${trackW}' stroke-linecap='round'/>${active}</svg>`;
+  return `data:image/svg+xml,${svg}`;
+}
+
+function mkHProgress(it, width, height = 12) {
+  const src = hProgressSrc(it.hasProgress ? it.progress : null, it.color, width, height);
+  return mkRow([
+    mkSpacer(),
+    { type: "image", src, width, height },
+    mkSpacer()
+  ], 0, { height });
+}
+
+function mkVProgress(it, height, width = 12) {
+  const src = vProgressSrc(it.hasProgress ? it.progress : null, it.color, height, width);
+  return { type: "image", src, width, height };
+}
+
+function mkBigDays(it, size) {
+  const digits = String(it.diff).length;
+  const fitSize = digits <= 2 ? size : Math.min(size, digits === 3 ? Math.round(size * 0.84) : Math.round(size * 0.72));
+  const digitSize = it.diff === 0 ? Math.max(18, Math.round(size * 0.76)) : fitSize;
+  const unitSize = size >= 30 ? 11.5 : 10;
+  const bottomPad = Math.max(2, Math.round(digitSize * 0.18));
+  return mkRow([
+    mkText(it.diff === 0 ? "今天" : it.diff, digitSize, "bold", dayColor(it.diff)),
+    ...(it.diff === 0 ? [] : [mkCol([mkText("天", unitSize, "medium", C.muted)], 0, { padding: [0, 0, bottomPad, 0] })])
+  ], 2.5, { alignItems: "end" });
+}
+
+// ---------- 空态 ----------
+
+function emptyWidget(opts, small) {
+  const hasErr = opts.errors.length > 0;
+  const header = small
+    ? mkRow([
+      { type: "image", src: "sf-symbol:bell.circle.fill", width: 13, height: 13, color: C.main },
+      mkText("订阅提醒", 12, "bold", C.main),
+      mkSpacer()
+    ], 4, { height: 16 })
+    : mkTitle(opts);
+  const headline = hasErr ? (small ? errorSummary(opts) : "请检查订阅配置") : "还没有订阅";
+  return widget(opts, [
+    header,
+    mkSpacer(),
+    mkRow([mkText(headline, small ? 14 : 15, "semibold", hasErr ? C.red : C.main), mkSpacer()]),
+    mkRow([mkText("在模块中配置 SUB_1～SUB_20", 11, "regular", C.muted, { maxLines: 2 }), mkSpacer()]),
+    mkSpacer()
+  ], small ? 12 : [12, 13, 12, 13], 6);
+}
+
+// ---------- 小号（统一方案 B 视觉 + 横向品牌色发光进度条） ----------
+
 function renderSmall(items, opts) {
   const hero = items[0], next = items[1];
-  const bottom = opts.errors.length ? mkRow([mkText(errorSummary(opts), 11, "medium", C.red), mkSpacer()])
-    : next ? mkRow([mkDot(next.color), mkText(next.name, 12, "medium", C.main), mkSpacer(), mkNextDays(next)], 5)
-    : mkRow([mkText(`每${cycleText(hero.cycle)}续费`, 11, "medium", C.muted), mkSpacer()]);
-  bottom.height = 16;
-  const divider = mkRow([mkCol([], 0, {
-    flex: 1, height: 1, backgroundColor: { light: "#E3E4E8", dark: "#35363C" }
-  })], 0, { height: 1 });
-  // 双币种为完整汇总腾出一行；正文仍共用中线，并保持固定日期到横线距离。
-  const compact = smallHasRateRow(opts);
-  const groupHeight = compact ? 71 : 81;
-  const centered = mkCol([
-    mkRow([mkBigDays(hero, compact ? 30 : 34)], 0, { height: compact ? 37 : 42 }),
-    mkRow([mkText(hero.name, compact ? 14 : 15, "semibold", C.main, { textAlign: "center" })], 0, { height: compact ? 17 : 19 }), mkSpacer(compact ? 4 : 6),
-    mkRow([mkText(datePrice(hero), compact ? 10.5 : 11, "regular", C.muted, { textAlign: "center" })], 0, { height: compact ? 13 : 14 })
-  ], 0, { alignItems: "center", height: groupHeight });
+  const rate = monthlyRateText(opts);
+  const hasErr = opts.errors.length > 0;
+  const subNote = hasErr ? errorSummary(opts) : rate;
+  const rateRow = subNote
+    ? mkRow([mkText(subNote, 10, "medium", hasErr ? C.red : C.green, { minScale: 0.75 }), mkSpacer()], 0)
+    : mkRow([mkText(`共${items.length}项订阅`, 10, "medium", C.muted), mkSpacer()], 0);
+
+  const extra = items.length > 2 ? `+${items.length - 2}` : "";
+  const bottom = next
+    ? mkRow([
+      mkDot(next.color, 5),
+      mkFlexLeft(next.name, 11, "medium", C.main, { minScale: 0.78 }),
+      mkText(dayShort(next.diff), 11, "semibold", dayColor(next.diff)),
+      ...(extra ? [mkText(extra, 9.5, "medium", C.muted)] : [])
+    ], 4.5, { height: 16 })
+    : mkRow([mkText(`每${cycleText(hero.cycle)}自动续费`, 10.5, "regular", C.muted), mkSpacer()], 0, { height: 16 });
+
   return {
-    ...widget(opts, [
-      mkTitle(items.length, opts, true), mkSpacer(3), mkSpacer(),
-      mkRow([mkSpacer(), centered, mkSpacer()], 0, { height: groupHeight }),
-      mkSpacer(compact ? 8 : 10), divider, mkSpacer(compact ? 4 : 6), bottom
-    ]),
-    backgroundGradient: cardGradient(hero)
+    type: "widget",
+    padding: [10, 12, 10, 12],
+    gap: 0,
+    refreshAfter: opts.refreshIso,
+    backgroundGradient: cardGradient(hero),
+    children: [
+      mkRow([
+        { type: "image", src: "sf-symbol:bell.circle.fill", width: 13, height: 13, color: C.main },
+        mkText("订阅提醒", 12, "bold", C.main),
+        mkSpacer(),
+        mkDot(hero.color, 5.5)
+      ], 4, { height: 16 }),
+      mkSpacer(2),
+      rateRow,
+      mkSpacer(),
+      mkBigDays(hero, 26),
+      mkSpacer(1),
+      mkRow([mkText(hero.name, 12.5, "semibold", C.main, { minScale: 0.78 }), mkSpacer()]),
+      mkSpacer(1),
+      mkRow([mkText(datePrice(hero), 10, "regular", C.muted, { minScale: 0.75 }), mkSpacer()]),
+      mkSpacer(2),
+      mkHProgress(hero, 128, 10),
+      mkSpacer(4),
+      mkHDivider(),
+      mkSpacer(4),
+      bottom
+    ]
   };
 }
 
-// 中号主卡固定为104×104；每行都有明确行高，剩余空间不再混用多层弹性空白。
-// 数字收至32号，保留主次层级并为相邻内容留白。间隔考虑系统字体行框内的留白，
-// 目标是普通两位以内天数时视觉间隔接近一致；字形或缩放改变时不承诺像素级等距。
-function renderMedium(items, opts) {
-  const hero = items[0], rest = items.slice(1, 5);
-  const progress = mkProgress(hero).map(node => ({ ...node, width: 88 }));
-  const hasBar = progress.length > 0;
-  const line = (content, height) => mkRow([content], 0, { height });
-  const left = mkCol([
-    mkSpacer(hasBar ? 3.5 : 7.5),
-    line(mkBigDays(hero, 32), 39),
-    ...(hasBar ? [] : [mkSpacer(3)]),
-    line(mkText(hero.name, 14, "semibold", C.main, { textAlign: "center" }), 18),
-    mkSpacer(hasBar ? 5 : 9),
-    line(mkText(datePrice(hero), 11, "regular", C.muted, { textAlign: "center" }), 14),
-    mkSpacer(hasBar ? 10 : 13.5),
-    ...progress,
-    ...(hasBar ? [mkSpacer(11.5)] : [])
-  ], 0, {
-    width: 104, height: 104, alignItems: "center", padding: [0, 8, 0, 8], borderRadius: 14, backgroundGradient: cardGradient(hero)
+// ---------- 中号（方案 B：1/2/3/4/5+ 条全自适应 Bento 卡片网格） ----------
+
+function mkMediumPanorama(hero) {
+  const kv = (k, v, bold = false, mutedVal = false) => mkRow([
+    mkText(k, 10.5, "regular", C.muted),
+    mkSpacer(),
+    mkText(v, 11.5, bold ? "semibold" : "medium", mutedVal ? C.muted : C.main, { textAlign: "right", minScale: 0.75 })
+  ], 2);
+  const amountVal = hero.amount ? hero.amount.text : "未填";
+  return mkRow([
+    mkCol([
+      mkRow([mkDot(hero.color, 6), mkFlexLeft(hero.name, 14, "semibold", C.main, { minScale: 0.78 })], 6),
+      mkSpacer(),
+      mkBigDays(hero, 34),
+      mkSpacer(5),
+      mkHProgress(hero, 132, 12)
+    ], 0, { flex: 1 }),
+    mkVDivider(),
+    mkCol([
+      mkSpacer(),
+      kv("下次续费", `${hero.month}/${hero.day} ${hero.week}`),
+      mkSpacer(8),
+      kv("单次金额", amountVal, Boolean(hero.amount), !hero.amount),
+      mkSpacer(8),
+      kv("扣费周期", `每${cycleText(hero.cycle)}`),
+      mkSpacer()
+    ], 0, { width: 118 })
+  ], 12, {
+    flex: 1,
+    padding: [11, 13, 11, 13],
+    borderRadius: 14,
+    backgroundGradient: cardGradient(hero),
+    borderWidth: 0.75,
+    borderColor: cardBorder(hero)
   });
-  const right = rest.length ? mkMediumList(rest) : mkRow([mkText("没有其他订阅", 12, "regular", C.muted), mkSpacer()], 0, { flex: 1, height: 104 });
-  return widget(opts, [
-    mkTitle(items.length, opts, false), mkSpacer(12), mkRow([left, right], 20, { alignItems: "start" })
-  ]);
 }
 
-// 大号：少条目时放大主卡并补列表日期；列表本身承接实际剩余高度。
-function renderLarge(items, opts) {
-  const hero = items[0];
-  // 有未计入金额的说明时少显示一行，给页脚留出空间。
-  const rest = items.slice(1, opts.omitted ? 7 : 8);
-  const spacious = rest.length <= 4;
-  // 数字与名称/日期保持自然宽度，再由两侧等权空白将整组水平居中。
-  const main = mkRow([
-    mkBigDays(hero, spacious ? 46 : 42),
-    mkCol([
-      mkRow([mkText(hero.name, spacious ? 18 : 17, "semibold", C.main)]),
-      mkRow([mkText(datePrice(hero, true), spacious ? 12 : 11.5, "regular", C.muted)])
-    ], 3)
-  ], 10, { alignItems: "center" });
-  const card = mkCol([mkRow([mkSpacer(), main, mkSpacer()]), mkSpacer(), ...mkProgress(hero)], 0, {
-    height: spacious ? 88 : 72, padding: 10, borderRadius: 16, backgroundGradient: cardGradient(hero)
+function mkMediumCompactList(restAll, totalCount) {
+  const hasOverflow = restAll.length > 4;
+  const visible = hasOverflow ? restAll.slice(0, 3) : restAll;
+  const children = [];
+  for (const it of visible) {
+    if (children.length) children.push(mkHDivider());
+    children.push(mkRow([
+      mkDot(it.color, 5.5),
+      mkFlexLeft(it.name, 12, "medium", C.main, { minScale: 0.75 }),
+      mkFixedRight(dayShort(it.diff), 38, 12, "semibold", dayColor(it.diff), { minScale: 0.72 }),
+      mkFixedRight(it.price, 54, 10.5, "regular", C.muted, { minScale: 0.65 })
+    ], 5, { flex: 1 }));
+  }
+  if (hasOverflow) {
+    children.push(mkHDivider());
+    children.push(mkRow([
+      mkText(`还有 ${restAll.length - 3} 项订阅`, 10.5, "medium", C.muted),
+      mkSpacer(),
+      mkText(`共 ${totalCount} 项`, 10, "medium", C.muted)
+    ], 4, { height: 19 }));
+  }
+  return mkCol(children, 0, {
+    flex: 1,
+    padding: [5, 10, 5, 10],
+    borderRadius: 14,
+    backgroundColor: C.panelBg,
+    borderWidth: 0.75,
+    borderColor: C.panelBorder
   });
-  const list = rest.length
-    ? mkLargeList(rest)
-    : mkCol([mkSpacer(), mkText("没有其他订阅", 13, "regular", C.muted), mkSpacer()], 0, { flex: 1 });
-  return widget(opts, [
-    mkTitle(items.length, opts, false), mkSpacer(12), card, mkSpacer(10),
-    list,
-    ...(opts.omitted ? [mkSpacer(6), mkRow([mkText(`${opts.omitted}项金额未计入月均`, 11, "regular", C.muted), mkSpacer()])] : [])
-  ]);
 }
+
+function renderMedium(items, opts) {
+  let body;
+  if (items.length === 1) {
+    body = mkMediumPanorama(items[0]);
+  } else if (items.length === 2) {
+    // 左右 1:1 对称双卡
+    body = mkRow(items.map((it, idx) => mkCol([
+      mkRow([mkDot(it.color, 6), mkFlexLeft(it.name, 13, "semibold", C.main, { minScale: 0.78 })], 6),
+      mkSpacer(),
+      mkBigDays(it, 28),
+      mkSpacer(2),
+      mkRow([mkText(datePrice(it), 10.5, "regular", C.muted, { minScale: 0.75 }), mkSpacer()]),
+      mkSpacer(3),
+      mkHProgress(it, 124, 12)
+    ], 0, {
+      flex: 1,
+      padding: [9, 10, 7, 10],
+      borderRadius: 14,
+      backgroundGradient: idx === 0 ? cardGradient(it) : subtleCardGradient(it),
+      borderWidth: 0.75,
+      borderColor: idx === 0 ? cardBorder(it) : C.panelBorder
+    })), 9, { flex: 1 });
+  } else if (items.length === 3) {
+    // 三列等宽独立竖卡
+    body = mkRow(items.map((it, idx) => mkCol([
+      mkRow([mkDot(it.color, 5.5), mkFlexLeft(it.name, 11.5, "semibold", C.main, { minScale: 0.76 })], 5),
+      mkSpacer(),
+      mkBigDays(it, idx === 0 ? 24 : 20),
+      mkSpacer(1),
+      mkRow([mkText(`${it.month}/${it.day}`, 10, "regular", C.muted), mkSpacer()]),
+      mkRow([mkText(it.price, 10.5, "medium", C.secondary, { minScale: 0.74 }), mkSpacer()]),
+      mkSpacer(1),
+      mkHProgress(it, 78, 10)
+    ], 0, {
+      flex: 1,
+      padding: [7, 8, 5, 8],
+      borderRadius: 13,
+      backgroundGradient: idx === 0 ? cardGradient(it) : subtleCardGradient(it),
+      borderWidth: 0.75,
+      borderColor: idx === 0 ? cardBorder(it) : C.panelBorder
+    })), 8, { flex: 1 });
+  } else if (items.length === 4) {
+    // 2×2 四宫格微卡：左侧竖向品牌色发光圆点进度条，临期纯字无胶囊
+    const mkTile = (it, isFirst) => mkCol([
+      mkSpacer(),
+      mkRow([
+        mkVProgress(it, 30, 12),
+        mkCol([
+          mkRow([mkDot(it.color, 5), mkFlexLeft(it.name, 11.5, "semibold", C.main, { minScale: 0.75 })], 4.5),
+          mkRow([mkText(datePrice(it), 10, "regular", C.muted, { minScale: 0.72 }), mkSpacer()])
+        ], 2.5, { flex: 1 }),
+        mkText(dayShort(it.diff), 12.5, "bold", dayColor(it.diff), { textAlign: "right", minScale: 0.78 })
+      ], 5),
+      mkSpacer()
+    ], 0, {
+      flex: 1,
+      padding: [6, 8, 6, 6],
+      borderRadius: 12,
+      ...(isFirst
+        ? { backgroundGradient: cardGradient(it), borderColor: cardBorder(it) }
+        : { backgroundColor: C.panelBg, borderColor: C.panelBorder }),
+      borderWidth: 0.75
+    });
+    body = mkCol([
+      mkRow([mkTile(items[0], true), mkTile(items[1], false)], 7, { flex: 1 }),
+      mkRow([mkTile(items[2], false), mkTile(items[3], false)], 7, { flex: 1 })
+    ], 7, { flex: 1 });
+  } else {
+    // ≥5 条：左主卡 + 右等高定宽紧凑列表（超 5 条底部显余量）
+    const hero = items[0], restAll = items.slice(1);
+    const leftHero = mkCol([
+      mkRow([mkBigDays(hero, 29), mkSpacer(), mkDot(hero.color, 6)], 4, { alignItems: "start" }),
+      mkSpacer(5),
+      mkRow([mkText(hero.name, 13, "semibold", C.main, { minScale: 0.78 }), mkSpacer()]),
+      mkSpacer(2),
+      mkRow([mkText(datePrice(hero), 10.5, "regular", C.muted, { minScale: 0.74 }), mkSpacer()]),
+      mkSpacer(),
+      mkHProgress(hero, 90, 12)
+    ], 0, {
+      width: 112,
+      padding: [9, 10, 7, 10],
+      borderRadius: 14,
+      backgroundGradient: cardGradient(hero),
+      borderWidth: 0.75,
+      borderColor: cardBorder(hero)
+    });
+    body = mkRow([leftHero, mkMediumCompactList(restAll, items.length)], 9, { flex: 1 });
+  }
+
+  return widget(opts, [mkTitle(opts), body], [12, 13, 12, 13], 9);
+}
+
+// ---------- 大号（统一方案 B 视觉 + 列表行竖向品牌色发光进度条） ----------
+
+function mkLargeList(restAll, totalCount, maxVisible) {
+  const hasOverflow = restAll.length > maxVisible;
+  const visible = hasOverflow ? restAll.slice(0, maxVisible - 1) : restAll;
+  const detailed = !hasOverflow && visible.length <= 4;
+  const children = [];
+  for (const it of visible) {
+    if (children.length) children.push(mkHDivider());
+    const nameBlock = mkCol([
+      mkRow([mkDot(it.color, 5), mkFlexLeft(it.name, detailed ? 13.5 : 12.5, "semibold", C.main, { minScale: 0.78 })], 5),
+      ...(detailed ? [mkRow([mkSpacer(10), mkText(`${it.month}月${it.day}日 ${it.week}`, 10.5, "regular", C.muted), mkSpacer()])] : [])
+    ], detailed ? 2 : 0, { flex: 1 });
+    children.push(mkRow([
+      mkVProgress(it, detailed ? 28 : 20, detailed ? 12 : 10),
+      nameBlock,
+      mkFixedRight(it.price, 62, 11.5, "regular", C.secondary, { minScale: 0.74 }),
+      mkFixedRight(dayShort(it.diff), 46, detailed ? 14 : 13, "bold", dayColor(it.diff), { minScale: 0.76 })
+    ], 8, { flex: 1 }));
+  }
+  if (hasOverflow) {
+    children.push(mkHDivider());
+    children.push(mkRow([
+      mkText(`还有 ${restAll.length - (maxVisible - 1)} 项订阅未显示`, 11, "medium", C.muted),
+      mkSpacer(),
+      mkText(`共 ${totalCount} 项`, 10.5, "medium", C.muted)
+    ], 4, { height: 22 }));
+  }
+  return mkCol(children, 0, {
+    flex: 1,
+    padding: [6, 12, 6, 8],
+    borderRadius: 14,
+    backgroundColor: C.panelBg,
+    borderWidth: 0.75,
+    borderColor: C.panelBorder
+  });
+}
+
+function renderLarge(items, opts) {
+  const hero = items[0], restAll = items.slice(1);
+  // 有未计入金额的说明时少排一行，给页脚留出空间。
+  const maxVisible = opts.omitted ? 5 : 6;
+  const heroCard = mkCol([
+    mkRow([
+      mkBigDays(hero, 40),
+      mkCol([
+        mkRow([mkDot(hero.color, 6), mkFlexLeft(hero.name, 16, "bold", C.main, { minScale: 0.78 })], 6),
+        mkRow([mkText(datePrice(hero, true), 11.5, "regular", C.muted, { minScale: 0.76 }), mkSpacer()])
+      ], 3, { flex: 1 })
+    ], 12),
+    mkHProgress(hero, 272, 12)
+  ], 8, {
+    padding: [12, 13, 9, 13],
+    borderRadius: 16,
+    backgroundGradient: cardGradient(hero),
+    borderWidth: 0.75,
+    borderColor: cardBorder(hero)
+  });
+
+  const list = restAll.length
+    ? mkLargeList(restAll, items.length, maxVisible)
+    : mkCol([
+      mkSpacer(),
+      mkRow([mkSpacer(), mkText("当前仅配置 1 项订阅", 12.5, "regular", C.muted), mkSpacer()]),
+      mkSpacer()
+    ], 0, {
+      flex: 1,
+      padding: 12,
+      borderRadius: 14,
+      backgroundColor: C.panelBg,
+      borderWidth: 0.75,
+      borderColor: C.panelBorder
+    });
+
+  return widget(opts, [
+    mkTitle(opts),
+    heroCard,
+    list,
+    ...(opts.omitted ? [mkRow([mkText(`${opts.omitted}项金额未计入月均`, 11, "regular", C.muted), mkSpacer()])] : [])
+  ], 14, 11);
+}
+
+// ---------- 锁屏组件（原样保留） ----------
 
 function renderAccessory(family, items, opts) {
   const base = children => ({ type: "widget", refreshAfter: opts.refreshIso, children });
