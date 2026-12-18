@@ -62,7 +62,7 @@ const C = {
   orange: { light: "#C45A08", dark: "#FFB340" },
   green: { light: "#34C759", dark: "#30D158" },
   panelBg: { light: "rgba(28, 30, 38, 0.036)", dark: "rgba(255, 255, 255, 0.045)" },
-  panelBorder: { light: "rgba(28, 30, 38, 0.075)", dark: "rgba(255, 255, 255, 0.08)" },
+  panelBorder: { light: "rgba(28, 30, 38, 0.08)", dark: "rgba(255, 255, 255, 0.095)" },
   divider: { light: "rgba(28, 30, 38, 0.08)", dark: "rgba(255, 255, 255, 0.08)" }
 };
 
@@ -368,21 +368,42 @@ function surfaceTint(color, lightRatio, darkRatio) {
   return result;
 }
 
-const cardGradient = it => ({
-  type: "linear",
-  colors: [surfaceTint(it.color, 0.14, 0.22), surfaceTint(it.color, 0.04, 0.08)],
-  startPoint: { x: 0, y: 0 },
-  endPoint: { x: 1, y: 1 }
+const cardGradient = (it, endRadius = 125) => ({
+  type: "radial",
+  colors: [
+    surfaceTint(it.color, 0.22, 0.30),
+    surfaceTint(it.color, 0.11, 0.15),
+    surfaceTint(it.color, 0.035, 0.055)
+  ],
+  stops: [0, 0.52, 1.0],
+  center: { x: 0.18, y: 0.12 },
+  startRadius: 0,
+  endRadius
 });
-const subtleCardGradient = it => ({
-  type: "linear",
-  colors: [surfaceTint(it.color, 0.06, 0.08), surfaceTint(it.color, 0.02, 0.03)],
-  startPoint: { x: 0, y: 0 },
-  endPoint: { x: 1, y: 1 }
+const subtleCardGradient = (it, endRadius = 105) => ({
+  type: "radial",
+  colors: [
+    surfaceTint(it.color, 0.09, 0.12),
+    surfaceTint(it.color, 0.02, 0.035)
+  ],
+  stops: [0, 1.0],
+  center: { x: 0.20, y: 0.15 },
+  startRadius: 0,
+  endRadius
 });
 const cardBorder = it => {
   const c = accentColor(it.color);
-  return { light: rgba(c, 0.18), dark: rgba(c, 0.28) };
+  return { light: rgba(c, 0.24), dark: rgba(c, 0.34) };
+};
+const heroShadow = it => ({
+  shadowColor: { light: rgba(accentColor(it.color), 0.14), dark: "rgba(0, 0, 0, 0.32)" },
+  shadowRadius: 8,
+  shadowOffset: { x: 0, y: 3 }
+});
+const subShadow = {
+  shadowColor: { light: "rgba(15, 23, 42, 0.06)", dark: "rgba(0, 0, 0, 0.20)" },
+  shadowRadius: 5,
+  shadowOffset: { x: 0, y: 2 }
 };
 const dayColor = diff => diff <= 1 ? C.red : diff <= 3 ? C.orange : C.main;
 const errorSummary = opts => `${opts.errors.length}项配置有误`;
@@ -535,7 +556,7 @@ function renderSmall(items, opts) {
     padding: [10, 12, 10, 12],
     gap: 0,
     refreshAfter: opts.refreshIso,
-    backgroundGradient: cardGradient(hero),
+    backgroundGradient: cardGradient(hero, 175),
     children: [
       mkRow([
         { type: "image", src: "sf-symbol:bell.circle.fill", width: 13, height: 13, color: C.main },
@@ -592,9 +613,10 @@ function mkMediumPanorama(hero) {
     flex: 1,
     padding: [11, 13, 11, 13],
     borderRadius: 14,
-    backgroundGradient: cardGradient(hero),
+    backgroundGradient: cardGradient(hero, 260),
     borderWidth: 0.75,
-    borderColor: cardBorder(hero)
+    borderColor: cardBorder(hero),
+    ...heroShadow(hero)
   });
 }
 
@@ -625,7 +647,8 @@ function mkMediumCompactList(restAll, totalCount) {
     borderRadius: 14,
     backgroundColor: C.panelBg,
     borderWidth: 0.75,
-    borderColor: C.panelBorder
+    borderColor: C.panelBorder,
+    ...subShadow
   });
 }
 
@@ -634,41 +657,43 @@ function renderMedium(items, opts) {
   if (items.length === 1) {
     body = mkMediumPanorama(items[0]);
   } else if (items.length === 2) {
-    // 左右 1:1 对称双卡
+    // 左右主次双卡（28:25 == 1.12:1）
     body = mkRow(items.map((it, idx) => mkCol([
       mkRow([mkDot(it.color, 6), mkFlexLeft(it.name, 13, "semibold", C.main, { minScale: 0.78 })], 6),
       mkSpacer(),
-      mkBigDays(it, 28),
+      mkBigDays(it, idx === 0 ? 30 : 26),
       mkSpacer(2),
       mkRow([mkText(datePrice(it), 10.5, "regular", C.muted, { minScale: 0.75 }), mkSpacer()]),
       mkSpacer(3),
-      mkHProgress(it, 124, 12)
+      mkHProgress(it, idx === 0 ? 130 : 114, 12)
     ], 0, {
-      flex: 1,
+      flex: idx === 0 ? 28 : 25,
       padding: [9, 10, 7, 10],
       borderRadius: 14,
-      backgroundGradient: idx === 0 ? cardGradient(it) : subtleCardGradient(it),
+      backgroundGradient: idx === 0 ? cardGradient(it, 145) : subtleCardGradient(it, 125),
       borderWidth: 0.75,
-      borderColor: idx === 0 ? cardBorder(it) : C.panelBorder
+      borderColor: idx === 0 ? cardBorder(it) : C.panelBorder,
+      ...(idx === 0 ? heroShadow(it) : subShadow)
     })), 9, { flex: 1 });
   } else if (items.length === 3) {
-    // 三列等宽独立竖卡
+    // 三列主次竖卡（59:50:50 == 1.18:1:1）
     body = mkRow(items.map((it, idx) => mkCol([
-      mkRow([mkDot(it.color, 5.5), mkFlexLeft(it.name, 11.5, "semibold", C.main, { minScale: 0.76 })], 5),
+      mkRow([mkDot(it.color, 5.5), mkFlexLeft(it.name, idx === 0 ? 12 : 11.5, "semibold", C.main, { minScale: 0.76 })], 5),
       mkSpacer(),
-      mkBigDays(it, idx === 0 ? 24 : 20),
+      mkBigDays(it, idx === 0 ? 26 : 20),
       mkSpacer(1),
       mkRow([mkText(`${it.month}/${it.day}`, 10, "regular", C.muted), mkSpacer()]),
-      mkRow([mkText(it.price, 10.5, "medium", C.secondary, { minScale: 0.74 }), mkSpacer()]),
+      mkRow([mkText(it.price, 10.5, idx === 0 ? "semibold" : "medium", C.secondary, { minScale: 0.74 }), mkSpacer()]),
       mkSpacer(1),
-      mkHProgress(it, 78, 10)
+      mkHProgress(it, idx === 0 ? 86 : 72, 10)
     ], 0, {
-      flex: 1,
-      padding: [7, 8, 5, 8],
+      flex: idx === 0 ? 59 : 50,
+      padding: idx === 0 ? [7, 9, 5, 9] : [7, 8, 5, 8],
       borderRadius: 13,
-      backgroundGradient: idx === 0 ? cardGradient(it) : subtleCardGradient(it),
+      backgroundGradient: idx === 0 ? cardGradient(it, 120) : subtleCardGradient(it, 105),
       borderWidth: 0.75,
-      borderColor: idx === 0 ? cardBorder(it) : C.panelBorder
+      borderColor: idx === 0 ? cardBorder(it) : C.panelBorder,
+      ...(idx === 0 ? heroShadow(it) : subShadow)
     })), 8, { flex: 1 });
   } else if (items.length === 4) {
     // 2×2 四宫格微卡：左侧竖向品牌色发光圆点进度条，临期纯字无胶囊
@@ -688,8 +713,8 @@ function renderMedium(items, opts) {
       padding: [6, 8, 6, 6],
       borderRadius: 12,
       ...(isFirst
-        ? { backgroundGradient: cardGradient(it), borderColor: cardBorder(it) }
-        : { backgroundColor: C.panelBg, borderColor: C.panelBorder }),
+        ? { backgroundGradient: cardGradient(it, 130), borderColor: cardBorder(it), ...heroShadow(it) }
+        : { backgroundColor: C.panelBg, borderColor: C.panelBorder, ...subShadow }),
       borderWidth: 0.75
     });
     body = mkCol([
@@ -711,9 +736,10 @@ function renderMedium(items, opts) {
       width: 112,
       padding: [9, 10, 7, 10],
       borderRadius: 14,
-      backgroundGradient: cardGradient(hero),
+      backgroundGradient: cardGradient(hero, 125),
       borderWidth: 0.75,
-      borderColor: cardBorder(hero)
+      borderColor: cardBorder(hero),
+      ...heroShadow(hero)
     });
     body = mkRow([leftHero, mkMediumCompactList(restAll, items.length)], 9, { flex: 1 });
   }
@@ -755,7 +781,8 @@ function mkLargeList(restAll, totalCount, maxVisible) {
     borderRadius: 14,
     backgroundColor: C.panelBg,
     borderWidth: 0.75,
-    borderColor: C.panelBorder
+    borderColor: C.panelBorder,
+    ...subShadow
   });
 }
 
@@ -775,9 +802,10 @@ function renderLarge(items, opts) {
   ], 8, {
     padding: [12, 13, 9, 13],
     borderRadius: 16,
-    backgroundGradient: cardGradient(hero),
+    backgroundGradient: cardGradient(hero, 260),
     borderWidth: 0.75,
-    borderColor: cardBorder(hero)
+    borderColor: cardBorder(hero),
+    ...heroShadow(hero)
   });
 
   const list = restAll.length
@@ -792,7 +820,8 @@ function renderLarge(items, opts) {
       borderRadius: 14,
       backgroundColor: C.panelBg,
       borderWidth: 0.75,
-      borderColor: C.panelBorder
+      borderColor: C.panelBorder,
+      ...subShadow
     });
 
   return widget(opts, [
