@@ -47,7 +47,7 @@ url_rewrites:
 header_rewrites:
 # > 百度网页端替换为简单搜索 UA
 - replace:
-    match: '^https?://(?:www|m|wap|baijiahao|mbd|zhidao|baike|wapbaike|tieba|wapp|jingyan|wenku|wk|wapwenku|xueshu|hanyu|jiankang|muzhi|top|news|image|v|haokan|fanyi)\.baidu\.com(?:[/:?#]|$)'
+    match: '^https?://(?:www|m|wap|baijiahao|mbd|zhidao|baike|wapbaike|tieba|wapp|jingyan|wenku|wk|wapwenku|xueshu|hanyu|jiankang|muzhi|top|news|image|v|haokan|fanyi)\.baidu\.com(?::[0-9]+)?(?:[/?#].*)?$'
     name: User-Agent
     value: "Mozilla/5.0 (iPhone; CPU iPhone OS 16_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 SearchCraft/3.10.0 (Baidu; P2 16.6)"
     type: request
@@ -80,10 +80,12 @@ mitm:
     - haokan.baidu.com
     - fanyi.baidu.com
     - google.cn
-    - '*.google.cn'
-    - duckduckgo.com
+    - www.google.cn
+    - maps.google.cn
+    - ditu.google.cn
     - g.cn
-    - '*.g.cn'
+    - www.g.cn
+    - duckduckgo.com
     excludes:
     - '*.apple.com'
     - '*.bugsnag.com'
