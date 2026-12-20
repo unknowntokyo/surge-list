@@ -3,71 +3,50 @@
  * 📌 时光倒数小组件
  *
  * ✨ 主要功能：
- * • 尺寸适配：仅支持中号小组件。
+ * • 双模式运行：支持中号桌面小组件（generic）与每日定时推送（schedule，如 0 8 * * *）。
  * • 节日计算：内置农历算法数组，支持计算法定节假日、民俗节日、国际节日和专属纪念日倒计时。
- * • 官方假期：法定分类优先使用 NateScarlet/holiday-cn 官方放假数据。
- * • 时区基准：采用 UTC+8 固定时区进行日期、倒计时和每日刷新时间计算。
- * • 自定义配置：支持通过 Egern 环境变量设置最多 6 个专属纪念日。
- * • 排序与显示：支持按倒数天数及分类优先级排序，支持指定节日跨分类置顶。
+ * • 官方假期：法定分类优先使用 NateScarlet/holiday-cn 官方放假数据，并支持连续假期智能合并与 2025+ 法定新规兜底。
+ * • 时区基准：采用 UTC+8（北京时间）固定时区进行日期、倒计时与刷新时间计算。
+ * • 自定义配置：支持最多 6 个专属纪念日，支持公历与农历（每年/一次性）、公历 2/29 自动跳至下一个闰年。
+ * • 排序与显示：支持按倒数天数及分类优先级排序，支持常用节日别名与跨分类置顶（置顶最多展示 2 项）。
  * • 状态响应：可根据工作日、周末、法定放假日和调休工作日状态切换背景渐变色。
- * • 当天提醒：节日 / 专属日期当天弹窗提醒，每天只弹一次。
+ * • 当天提醒：节日 / 专属日期首日支持系统通知提醒（定时任务按所配 cron 准点推送；小组件刷新在北京时间 08:02 后兜底补推，凌晨不打扰，失败自动安排 10 分钟后重试）。
  *
  * ⚙️ 环境变量说明：
  *
  * 可用环境变量：
  *
  * 1. ENABLE_PRIORITY_SORT
- *    是否启用节日优先级排序。
+ *    同天数冲突时是否启用节日优先级排序。
  *    默认：true
  *
  * 2. ENABLE_EXCLUSIVE_WEIGHT
- *    专属纪念日是否提高显示权重。
+ *    专属纪念日是否提高显示权重（需配合 ENABLE_PRIORITY_SORT=true 生效）。
  *    默认：true
  *
  * 3. ENABLE_AUTO_THEME
  *    是否启用周末 / 法定放假日 / 调休工作日背景主题判断。
  *    默认：true
  *
- * 4. PINNED_HOLIDAY
- *    指定需要置顶显示的节日名称。
- *    多个名称可用以下任意符号分隔：
- *    、 ， , /
+ * 4. ENABLE_NOTIFY
+ *    是否在节日 / 专属纪念日首日发送系统通知提醒。
+ *    默认：true
  *
- *    示例：
- *    PINNED_HOLIDAY=春节,国庆节,中秋节
+ * 5. PINNED_HOLIDAY
+ *    指定需要置顶显示的节日名称，支持常用别名（如 国庆→国庆节、五一→劳动节）。
+ *    多个名称可用以下任意符号分隔：、 ， , / ; ；
+ *    留空或填 - / 无 表示不置顶。
  *
- *    限制：
- *    • 最多 12 项
- *    • 总长度最多 120 字符
- *    • 单项最多 20 字符
+ *    限制：最多 12 项、总长度最多 120 字符、单项最多 20 字符。
  *
- * 5. EXCLUSIVE_NAME_1 ~ EXCLUSIVE_NAME_6
- *    专属纪念日名称。
+ * 6. EXCLUSIVE_NAME_1 ~ EXCLUSIVE_NAME_6 与 EXCLUSIVE_DATE_1 ~ EXCLUSIVE_DATE_6
+ *    专属纪念日名称与日期（配对使用）。
  *
- *    示例：
- *    EXCLUSIVE_NAME_1=生日
- *    EXCLUSIVE_NAME_2=纪念日
- *
- *    限制：
- *    • 单项最多 20 字符
- *
- * 6. EXCLUSIVE_DATE_1 ~ EXCLUSIVE_DATE_6
- *    专属纪念日日期，需要与对应的 EXCLUSIVE_NAME_N 配对使用。
- *
- *    支持两种格式：
- *
- *    • M/D：每年重复
- *      示例：
- *      EXCLUSIVE_DATE_1=5/20
- *      EXCLUSIVE_DATE_2=12/31
- *
- *    • YYYY/M/D：仅指定年份显示一次
- *      示例：
- *      EXCLUSIVE_DATE_3=2026/5/20
- *      EXCLUSIVE_DATE_4=2027/10/1
- *
- *    限制：
- *    • 单项最多 20 字符
+ *    日期支持以下格式（支持 /、-、／ 分隔）：
+ *    • 公历每年：M/D（如 5/20、2/29 自动计算至下一个闰年）
+ *    • 公历一次性：YYYY/M/D（如 2028/10/15）
+ *    • 农历每年：L M/D 或 农历M/D（如 L12/3、农历12/3；小月无三十自动顺退廿九，暂不支持闰月）
+ *    • 农历一次性：LYYYY/M/D 或 农历YYYY/M/D（如 L2026/7/13，不含小月顺退）
  *
  * ✅ 配置示例：
  *
@@ -75,11 +54,12 @@
  *   ENABLE_PRIORITY_SORT: "true"
  *   ENABLE_EXCLUSIVE_WEIGHT: "true"
  *   ENABLE_AUTO_THEME: "true"
- *   PINNED_HOLIDAY: "春节,国庆节,中秋节"
- *   EXCLUSIVE_NAME_1: "生日"
- *   EXCLUSIVE_DATE_1: "5/20"
+ *   ENABLE_NOTIFY: "true"
+ *   PINNED_HOLIDAY: "春节,国庆,中秋"
+ *   EXCLUSIVE_NAME_1: "🥳"
+ *   EXCLUSIVE_DATE_1: "农历12/3"
  *   EXCLUSIVE_NAME_2: "纪念日"
- *   EXCLUSIVE_DATE_2: "2026/10/1"
+ *   EXCLUSIVE_DATE_2: "2028/10/15"
  * =======================================
  */
 
@@ -158,14 +138,14 @@ const CATEGORY_CONFIG = [
 
 const CATEGORY_KEYS = CATEGORY_CONFIG.map(cfg => cfg.key);
 
-const basePriority = {
+const basePriority = Object.assign(Object.create(null), {
   legal: 3,
   folk: 2,
   intl: 1,
   exclusive: 2
-};
+});
 
-const specialPriority = {
+const specialPriority = Object.assign(Object.create(null), {
   春节: 10,
   国庆节: 9,
   元旦: 7,
@@ -173,29 +153,74 @@ const specialPriority = {
   端午节: 7,
   中秋节: 7,
   除夕: 6
-};
+});
 
 const DAY_MS = 86400000;
 const BJ_OFFSET_MS = 8 * 3600000;
+const LUNAR_BASE_MS = Date.UTC(1900, 0, 31);
 const HTTP_TIMEOUT_MS = 5000;
 const WIDGET_OFFICIAL_HTTP_TIMEOUT_MS = 1500;
+const CRON_OFFICIAL_HTTP_TIMEOUT_MS = 3500;
 
 const OFFICIAL_REFRESH_INTERVAL_MS = 3 * DAY_MS;
 const OFFICIAL_FAILED_RETRY_INTERVAL_MS = DAY_MS;
+const OFFICIAL_MISSING_RETRY_INTERVAL_MS = 2 * 3600 * 1000;
 
 const NOTIFY_FAILED_RETRY_INTERVAL_MS = 10 * 60 * 1000;
+const NOTIFY_PANEL_START_HOUR = 8;
+const NOTIFY_PANEL_CRON_GRACE_MINUTES = 2;
+const NOTIFY_CRON_LEASE_MS = 20 * 1000;
 
 const DISPLAY_MAX_WIDTH = 45;
 const TOP_PINNED_DISPLAY_LIMIT = 2;
+const CATEGORY_CACHE_LIMIT = 7;
+
+const SHARED_STORAGE_SCOPE = "countdown";
+const OFFICIAL_HOLIDAY_KEY =
+  `${SHARED_STORAGE_SCOPE}:official_holidays:v3`;
+const NOTIFY_KEY = `${SHARED_STORAGE_SCOPE}:notify:v1`;
+const NOTIFY_CRON_LEASE_KEY =
+  `${SHARED_STORAGE_SCOPE}:notify_cron_lease:v1`;
 
 const ISO_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
 const EXCLUSIVE_NAME_KEY_RE = /^EXCLUSIVE_NAME_\d+$/;
 const EXCLUSIVE_DATE_KEY_RE = /^EXCLUSIVE_DATE_\d+$/;
 const TEXT_TOKEN_RE = /[\d\/a-zA-Z.\-]+|./gu;
 const LINE_TRIM_RE = /^[，\s]+|[，\s]+$/g;
-const NAME_LIST_SEPARATOR_RE = /[、，,\/]+/;
+const NAME_LIST_SEPARATOR_RE = /[、，,/;；]+/;
+const NAME_LIST_SEPARATOR_CHAR_RE = /^[、，,/;；]$/;
 const ANNUAL_SLASH_DATE_RE = /^(\d{1,2})\/(\d{1,2})$/;
 const ONCE_SLASH_DATE_RE = /^(\d{4})\/(\d{1,2})\/(\d{1,2})$/;
+const LUNAR_PREFIX_RE = /^(?:[Ll]|农历)\s*/;
+const TEMPLATE_PLACEHOLDER_RE = /^\{\{\{[A-Za-z0-9_]+\}\}\}$/;
+const EMPTY_ARG_SENTINEL_RE = /^(?:-|无|none|null|\(null\))$/i;
+const INVISIBLE_TEXT_CHARS_RE = /[\u200B\u200C\u2060\uFEFF\u00AD]/g;
+const INVISIBLE_STRICT_CHARS_RE = /[\u200B-\u200D\u2060\uFEFF\u00AD]/g;
+
+const HOLIDAY_ALIAS_MAP = Object.assign(Object.create(null), {
+  国庆: "国庆节",
+  中秋: "中秋节",
+  端午: "端午节",
+  清明: "清明节",
+  五一: "劳动节",
+  劳动: "劳动节",
+  元宵: "元宵节",
+  七夕: "七夕节",
+  中元: "中元节",
+  重阳: "重阳节",
+  寒衣: "寒衣节",
+  腊八: "腊八节",
+  情人: "情人节",
+  妇女: "妇女节",
+  三八: "妇女节",
+  母亲: "母亲节",
+  儿童: "儿童节",
+  六一: "儿童节",
+  父亲: "父亲节",
+  万圣: "万圣节",
+  感恩: "感恩节",
+  圣诞: "圣诞节"
+});
 
 const LAYOUT_CONFIG = {
   fz: 13.5,
@@ -244,6 +269,8 @@ function getBeijingDateContext(nowMs = Date.now()) {
   const year = bjDate.getUTCFullYear();
   const month = bjDate.getUTCMonth() + 1;
   const day = bjDate.getUTCDate();
+  const hour = bjDate.getUTCHours();
+  const minute = bjDate.getUTCMinutes();
 
   const todayMs = Date.UTC(year, month - 1, day);
   const todayIso = `${year}-${pad2(month)}-${pad2(day)}`;
@@ -255,6 +282,9 @@ function getBeijingDateContext(nowMs = Date.now()) {
     year,
     month,
     day,
+    hour,
+    minute,
+    nowMs,
     weekday: bjDate.getUTCDay(),
     todayMs,
     todayIso,
@@ -275,11 +305,11 @@ const msToYMD = ms => {
   );
 };
 
-const DISPLAY_NAME_MAP = {
+const DISPLAY_NAME_MAP = Object.assign(Object.create(null), {
   端午节: "🐲",
   七夕节: "💘",
   万圣节: "🎃"
-};
+});
 
 const displayName = name => DISPLAY_NAME_MAP[name] ?? name;
 
@@ -359,24 +389,114 @@ function getSpecialHolidayPriority(name) {
   return maxPriority;
 }
 
+function stripInvisibleChars(value, strict = false) {
+  return String(value ?? "")
+    .replace(strict ? INVISIBLE_STRICT_CHARS_RE : INVISIBLE_TEXT_CHARS_RE, "")
+    .replace(/[\r\n]+/g, " ")
+    .trim();
+}
+
+function normalizeHolidayMatchName(name) {
+  return stripInvisibleChars(name, false);
+}
+
+function mergeItemCoverage(target, source) {
+  if (!target || !source || target.diff !== source.diff) {
+    return;
+  }
+
+  const sourceDuration = Math.max(1, Number(source.duration) || 1);
+
+  if (sourceDuration > (Number(target.duration) || 1)) {
+    target.duration = sourceDuration;
+  }
+
+  if (source.coversCustom) {
+    target.coversCustom = true;
+
+    if (source.coveredCustomNames && source.coveredCustomNames.size > 0) {
+      if (!target.coveredCustomNames) {
+        target.coveredCustomNames = new Set();
+      }
+
+      for (const customName of source.coveredCustomNames) {
+        target.coveredCustomNames.add(customName);
+      }
+    }
+  }
+
+  if (source.coversBuiltin) {
+    target.coversBuiltin = true;
+  }
+}
+
 function dedupeHolidayItemsByToken(items) {
   if (!Array.isArray(items) || items.length === 0) {
     return [];
   }
 
-  const usedTokenSet = new Set();
+  const usedCustomNameSet = new Set();
+  const usedTokenMap = new Map();
+  const usedExactDisplayMap = new Map();
   const output = [];
 
   for (const item of items) {
     if (!item) continue;
 
-    const parts = splitHolidayNames(item.name);
-    const hasMatch = parts.some(part => usedTokenSet.has(part));
+    const normName = normalizeHolidayMatchName(item.name);
+    const exactDisplayKey = normName
+      ? `${normName}\0${formatPeriodStr(normName, item.diff, item.duration)}`
+      : "";
 
-    if (hasMatch) continue;
+    if (exactDisplayKey && usedExactDisplayMap.has(exactDisplayKey)) {
+      mergeItemCoverage(usedExactDisplayMap.get(exactDisplayKey), item);
+      continue;
+    }
+
+    const isPureCustom = item.sourceKind === "custom" && !item.coversBuiltin;
+
+    if (isPureCustom) {
+      if (!normName || usedCustomNameSet.has(normName)) {
+        continue;
+      }
+
+      usedCustomNameSet.add(normName);
+      usedExactDisplayMap.set(exactDisplayKey, item);
+      output.push(item);
+      continue;
+    }
+
+    const parts = splitHolidayNames(item.name);
+    let matchedOwner = null;
 
     for (const part of parts) {
-      usedTokenSet.add(part);
+      if (usedTokenMap.has(part)) {
+        matchedOwner = usedTokenMap.get(part);
+        break;
+      }
+    }
+
+    if (matchedOwner) {
+      mergeItemCoverage(matchedOwner, item);
+      continue;
+    }
+
+    if (item.coversCustom) {
+      if (item.coveredCustomNames && item.coveredCustomNames.size > 0) {
+        for (const customName of item.coveredCustomNames) {
+          usedCustomNameSet.add(customName);
+        }
+      } else if (normName) {
+        usedCustomNameSet.add(normName);
+      }
+    }
+
+    for (const part of parts) {
+      usedTokenMap.set(part, item);
+    }
+
+    if (exactDisplayKey) {
+      usedExactDisplayMap.set(exactDisplayKey, item);
     }
 
     output.push(item);
@@ -404,11 +524,19 @@ const formatPeriodStr = (label, diff, duration = 1) => {
 const formatDisplayItem = item =>
   formatPeriodStr(displayName(item.name), item.diff, item.duration);
 
-const toPublicCountdownItem = item => ({
-  name: item.name,
-  diff: item.diff,
-  duration: Math.max(1, Number(item.duration) || 1)
-});
+const toPublicCountdownItem = item => {
+  const out = {
+    name: item.name,
+    diff: item.diff,
+    duration: Math.max(1, Number(item.duration) || 1)
+  };
+
+  if (item.sourceKind === "custom") {
+    out.sourceKind = "custom";
+  }
+
+  return out;
+};
 
 const formatTodayFestGroup = items => {
   let todayPrefixUsed = false;
@@ -670,8 +798,10 @@ const MAX_PINNED_HOLIDAY_ITEM_LENGTH = 20;
 const MAX_PINNED_HOLIDAY_COUNT = 12;
 
 function truncateByCodePoint(value, maxLength) {
-  const s = String(value ?? "").trim();
+  const s = String(value ?? "");
   const safeMaxLength = Math.max(0, Number(maxLength) || 0);
+
+  if (safeMaxLength <= 0) return "";
 
   let out = "";
   let count = 0;
@@ -686,33 +816,251 @@ function truncateByCodePoint(value, maxLength) {
   return out;
 }
 
-function sanitizeEnvStringValue(key, value) {
-  if (value === undefined || value === null) return "";
+function normalizeExclusiveDateString(rawDate) {
+  const cleaned = stripInvisibleChars(rawDate, true);
+
+  if (!cleaned) {
+    return "";
+  }
+
+  return cleaned.replace(/^([Ll]|农历)\s+/, "$1").replace(/\s+/g, " ");
+}
+
+function buildNormalizedCustomNameSet(customNames) {
+  const set = new Set();
+
+  if (!Array.isArray(customNames)) {
+    return set;
+  }
+
+  for (const name of customNames) {
+    const clean = truncateByCodePoint(
+      stripInvisibleChars(name, false),
+      MAX_EXCLUSIVE_NAME_LENGTH
+    ).trim();
+
+    if (clean) {
+      set.add(clean);
+    }
+  }
+
+  return set;
+}
+
+function normalizePinnedHolidayName(name, customNameSet = null) {
+  const clean = stripInvisibleChars(name, false);
+
+  if (customNameSet && customNameSet.has(clean)) {
+    return clean;
+  }
+
+  return HOLIDAY_ALIAS_MAP[clean] ?? clean;
+}
+
+function splitPinnedHolidayList(value, customNames = []) {
+  const text = String(value ?? "").trim();
+
+  if (!text) {
+    return [];
+  }
+
+  const preservedNames = Array.from(
+    new Set(
+      (Array.isArray(customNames) ? customNames : [])
+        .map(name =>
+          truncateByCodePoint(
+            stripInvisibleChars(name, false),
+            MAX_EXCLUSIVE_NAME_LENGTH
+          ).trim()
+        )
+        .filter(name => name && NAME_LIST_SEPARATOR_RE.test(name))
+    )
+  ).sort((a, b) => b.length - a.length);
+
+  if (preservedNames.length === 0) {
+    return splitNameList(text);
+  }
+
+  const isLeftBoundary = idx => {
+    let p = idx - 1;
+
+    while (p >= 0 && /\s/.test(text[p])) {
+      p -= 1;
+    }
+
+    return p < 0 || NAME_LIST_SEPARATOR_CHAR_RE.test(text[p]);
+  };
+
+  const isRightBoundary = idx => {
+    let p = idx;
+
+    while (p < text.length && /\s/.test(text[p])) {
+      p += 1;
+    }
+
+    return p >= text.length || NAME_LIST_SEPARATOR_CHAR_RE.test(text[p]);
+  };
+
+  const items = [];
+  let buffer = "";
+  let i = 0;
+
+  const flushBuffer = () => {
+    if (!buffer) {
+      return;
+    }
+
+    for (const part of splitNameList(buffer)) {
+      items.push(part);
+    }
+
+    buffer = "";
+  };
+
+  while (i < text.length) {
+    let matched = "";
+
+    if (isLeftBoundary(i)) {
+      for (const candidate of preservedNames) {
+        if (
+          text.startsWith(candidate, i) &&
+          isRightBoundary(i + candidate.length)
+        ) {
+          matched = candidate;
+          break;
+        }
+      }
+    }
+
+    if (matched) {
+      flushBuffer();
+      items.push(matched);
+      i += matched.length;
+    } else {
+      buffer += text[i];
+      i += 1;
+    }
+  }
+
+  flushBuffer();
+  return items;
+}
+
+function normalizePinnedHolidayList(rawValue, customNames = []) {
+  const value = stripInvisibleChars(rawValue, false);
+
+  if (
+    !value ||
+    TEMPLATE_PLACEHOLDER_RE.test(value) ||
+    EMPTY_ARG_SENTINEL_RE.test(value)
+  ) {
+    return [];
+  }
+
+  const customNameSet = buildNormalizedCustomNameSet(customNames);
+  const truncated = truncateByCodePoint(value, MAX_PINNED_HOLIDAY_TOTAL_LENGTH);
+  const deduped = Array.from(
+    new Set(
+      splitPinnedHolidayList(truncated, customNames)
+        .map(item => {
+          const clipped = truncateByCodePoint(
+            item,
+            MAX_PINNED_HOLIDAY_ITEM_LENGTH
+          );
+
+          return normalizePinnedHolidayName(clipped, customNameSet);
+        })
+        .filter(Boolean)
+    )
+  );
+
+  return deduped.slice(0, MAX_PINNED_HOLIDAY_COUNT);
+}
+
+function decodeNormalizedPinnedHolidays(rawValue, customNames = []) {
+  const customNameSet = buildNormalizedCustomNameSet(customNames);
+
+  if (Array.isArray(rawValue)) {
+    return Array.from(
+      new Set(
+        rawValue
+          .map(item =>
+            normalizePinnedHolidayName(
+              stripInvisibleChars(item, false),
+              customNameSet
+            )
+          )
+          .filter(Boolean)
+      )
+    );
+  }
+
+  const text = String(rawValue ?? "").trim();
+
+  if (!text) {
+    return [];
+  }
+
+  if (text.startsWith("[")) {
+    try {
+      const parsed = JSON.parse(text);
+
+      if (
+        Array.isArray(parsed) &&
+        parsed.every(item => typeof item === "string")
+      ) {
+        return Array.from(
+          new Set(
+            parsed
+              .map(item =>
+                normalizePinnedHolidayName(
+                  stripInvisibleChars(item, false),
+                  customNameSet
+                )
+              )
+              .filter(Boolean)
+          )
+        );
+      }
+    } catch (_) {}
+  }
+
+  return Array.from(
+    new Set(
+      splitPinnedHolidayList(text, customNames)
+        .map(item => normalizePinnedHolidayName(item, customNameSet))
+        .filter(Boolean)
+    )
+  );
+}
+
+function sanitizeEnvStringValue(key, rawValue, customNames = []) {
+  const isDateField = EXCLUSIVE_DATE_KEY_RE.test(key);
+  let value = stripInvisibleChars(rawValue, isDateField);
+
+  if (
+    TEMPLATE_PLACEHOLDER_RE.test(value) ||
+    EMPTY_ARG_SENTINEL_RE.test(value)
+  ) {
+    value = "";
+  }
 
   if (key === "PINNED_HOLIDAY") {
-    const raw = truncateByCodePoint(
-      value,
-      MAX_PINNED_HOLIDAY_TOTAL_LENGTH
-    );
-
-    return splitNameList(raw)
-      .map(v =>
-        truncateByCodePoint(v, MAX_PINNED_HOLIDAY_ITEM_LENGTH)
-      )
-      .filter(Boolean)
-      .slice(0, MAX_PINNED_HOLIDAY_COUNT)
-      .join(",");
+    return JSON.stringify(normalizePinnedHolidayList(value, customNames));
   }
 
   if (EXCLUSIVE_NAME_KEY_RE.test(key)) {
-    return truncateByCodePoint(value, MAX_EXCLUSIVE_NAME_LENGTH);
+    return truncateByCodePoint(value, MAX_EXCLUSIVE_NAME_LENGTH).trim();
   }
 
-  if (EXCLUSIVE_DATE_KEY_RE.test(key)) {
-    return truncateByCodePoint(value, MAX_EXCLUSIVE_DATE_LENGTH);
+  if (isDateField) {
+    return truncateByCodePoint(
+      normalizeExclusiveDateString(value),
+      MAX_EXCLUSIVE_DATE_LENGTH
+    );
   }
 
-  return String(value ?? "").trim();
+  return value;
 }
 
 const DATA_ENV_KEYS = [
@@ -733,14 +1081,15 @@ const DATA_ENV_KEYS = [
   "EXCLUSIVE_DATE_6"
 ];
 
-const RENDER_ENV_KEYS = ["ENABLE_AUTO_THEME"];
+const RENDER_ENV_KEYS = ["ENABLE_AUTO_THEME", "ENABLE_NOTIFY"];
 
 const CACHE_ENV_KEYS = [...DATA_ENV_KEYS, ...RENDER_ENV_KEYS];
 
 const CACHE_BOOL_ENV_KEYS = new Set([
   "ENABLE_PRIORITY_SORT",
   "ENABLE_EXCLUSIVE_WEIGHT",
-  "ENABLE_AUTO_THEME"
+  "ENABLE_AUTO_THEME",
+  "ENABLE_NOTIFY"
 ]);
 
 const BOOL_FALSE_VALUES = new Set([
@@ -760,15 +1109,15 @@ const BOOL_TRUE_VALUES = new Set([
 ]);
 
 function parseBoolValue(value, defaultVal = true) {
-  if (
-    value === undefined ||
-    value === null ||
-    String(value).trim() === ""
-  ) {
+  if (value === undefined || value === null) {
     return defaultVal;
   }
 
-  const s = String(value).trim().toLowerCase();
+  const s = stripInvisibleChars(value, true).toLowerCase();
+
+  if (!s) {
+    return defaultVal;
+  }
 
   if (BOOL_FALSE_VALUES.has(s)) return false;
   if (BOOL_TRUE_VALUES.has(s)) return true;
@@ -793,33 +1142,33 @@ function getBoolFromNormalizedEnv(
   return parseBoolValue(value, defaultVal);
 }
 
-function getStrFromNormalizedEnv(
-  normalizedEnv,
-  key,
-  defaultVal = ""
-) {
-  const value = normalizedEnv?.[key];
+function buildNormalizedEnv(rawEnv) {
+  const src = rawEnv && typeof rawEnv === "object" ? rawEnv : {};
+  const customNames = [];
 
-  if (value === undefined || value === "") {
-    return sanitizeEnvStringValue(key, defaultVal);
+  for (let i = 1; i <= 6; i++) {
+    const name = sanitizeEnvStringValue(
+      `EXCLUSIVE_NAME_${i}`,
+      src[`EXCLUSIVE_NAME_${i}`]
+    );
+    const dateStr = sanitizeEnvStringValue(
+      `EXCLUSIVE_DATE_${i}`,
+      src[`EXCLUSIVE_DATE_${i}`]
+    );
+
+    if (name && parseExclusiveDateSpec(dateStr)) {
+      customNames.push(name);
+    }
   }
 
-  return value;
-}
-
-function normalizeCacheEnvValue(key, value) {
-  if (CACHE_BOOL_ENV_KEYS.has(key)) {
-    return parseBoolValue(value, true) ? "1" : "0";
-  }
-
-  return sanitizeEnvStringValue(key, value);
-}
-
-function buildNormalizedEnv(env) {
   const normalized = {};
 
   for (const key of CACHE_ENV_KEYS) {
-    normalized[key] = normalizeCacheEnvValue(key, env?.[key]);
+    if (CACHE_BOOL_ENV_KEYS.has(key)) {
+      normalized[key] = parseBoolValue(src[key], true) ? "1" : "0";
+    } else {
+      normalized[key] = sanitizeEnvStringValue(key, src[key], customNames);
+    }
   }
 
   return normalized;
@@ -871,7 +1220,7 @@ function isValidCountdownItem(item) {
 const OFFICIAL_HOLIDAY_STORAGE_VERSION = 3;
 
 function parseISODateParts(date) {
-  const match = String(date ?? "").match(ISO_DATE_RE);
+  const match = String(date ?? "").trim().match(ISO_DATE_RE);
 
   if (!match) {
     return null;
@@ -943,7 +1292,7 @@ function hashString(str) {
   return (h >>> 0).toString(36);
 }
 
-const DAILY_CACHE_SCHEMA_VERSION = 26;
+const DAILY_CACHE_SCHEMA_VERSION = 27;
 const DAILY_CACHE_VERSION_TEXT = `v${DAILY_CACHE_SCHEMA_VERSION}`;
 
 const warnLog = (...args) => console.warn(...args);
@@ -1036,7 +1385,8 @@ function normalizeOfficialDay(day) {
     return null;
   }
 
-  const parts = parseISODateParts(day.date);
+  const date = day.date.trim();
+  const parts = parseISODateParts(date);
 
   if (!parts) {
     return null;
@@ -1044,7 +1394,7 @@ function normalizeOfficialDay(day) {
 
   return {
     name,
-    date: day.date,
+    date,
     isOffDay: day.isOffDay,
     ms: Date.UTC(parts.y, parts.m - 1, parts.d)
   };
@@ -1128,6 +1478,7 @@ function isNormalizedOfficialDay(day) {
     typeof day.name === "string" &&
     day.name.trim() &&
     typeof day.date === "string" &&
+    ISO_DATE_RE.test(day.date) &&
     typeof day.isOffDay === "boolean" &&
     isOfficialDayMsConsistent(day)
   );
@@ -1170,11 +1521,15 @@ function normalizeCachedOfficialYearData(yearData) {
 function sanitizeOfficialYears(years) {
   const sanitized = {};
 
-  if (!years || typeof years !== "object") {
+  if (!years || typeof years !== "object" || Array.isArray(years)) {
     return sanitized;
   }
 
   for (const [year, yearData] of Object.entries(years)) {
+    if (!/^\d{4}$/.test(String(year))) {
+      continue;
+    }
+
     const normalized = normalizeCachedOfficialYearData(yearData);
 
     if (normalized) {
@@ -1186,15 +1541,20 @@ function sanitizeOfficialYears(years) {
 }
 
 function isTrustedOfficialCacheYears(years) {
-  if (!years || typeof years !== "object") {
+  if (!years || typeof years !== "object" || Array.isArray(years)) {
     return false;
   }
 
-  for (const yearData of Object.values(years)) {
+  for (const [yearKey, yearData] of Object.entries(years)) {
+    if (!/^\d{4}$/.test(yearKey)) {
+      return false;
+    }
+
     if (
       !yearData ||
       typeof yearData !== "object" ||
-      !Array.isArray(yearData.days)
+      !Array.isArray(yearData.days) ||
+      yearData.days.length === 0
     ) {
       return false;
     }
@@ -1206,6 +1566,7 @@ function isTrustedOfficialCacheYears(years) {
         typeof day.name !== "string" ||
         !day.name.trim() ||
         typeof day.date !== "string" ||
+        !ISO_DATE_RE.test(day.date) ||
         !isValidISODate(day.date) ||
         typeof day.isOffDay !== "boolean"
       ) {
@@ -1309,6 +1670,12 @@ function sanitizeOfficialCheckedDateByYear(checkedDateByYear) {
   return sanitized;
 }
 
+function getLegacyStorageScope(ctx) {
+  const scriptName = String(ctx?.script?.name || "countdown");
+
+  return `countdown:${hashString(scriptName)}`;
+}
+
 function normalizeOfficialCacheOnRead(cache) {
   if (
     !cache ||
@@ -1322,21 +1689,9 @@ function normalizeOfficialCacheOnRead(cache) {
   const checkedDateByYear = sanitizeOfficialCheckedDateByYear(
     cache.checkedDateByYear
   );
-
-  if (isTrustedOfficialCacheYears(cache.years)) {
-    return {
-      ...cache,
-      checkedDateByYear,
-      fingerprint:
-        typeof cache.fingerprint === "string" &&
-        cache.fingerprint
-          ? cache.fingerprint
-          : buildOfficialFingerprint(cache.years, true),
-      years: cache.years
-    };
-  }
-
-  const years = sanitizeOfficialYears(cache.years);
+  const years = isTrustedOfficialCacheYears(cache.years)
+    ? cache.years
+    : sanitizeOfficialYears(cache.years);
 
   return {
     ...cache,
@@ -1346,22 +1701,55 @@ function normalizeOfficialCacheOnRead(cache) {
   };
 }
 
-function readOfficialHolidayCache(ctx, storageKey) {
+function readOfficialHolidayCache(
+  ctx,
+  storageKey,
+  legacyStorageKey = ""
+) {
   if (!storageKey) {
     return null;
   }
 
   try {
-    const cached = ctx.storage?.getJSON(storageKey);
+    let cached = ctx.storage?.getJSON(storageKey);
+    let migratedFromLegacy = false;
+
+    if (
+      !cached &&
+      legacyStorageKey &&
+      legacyStorageKey !== storageKey
+    ) {
+      const legacyCached = ctx.storage?.getJSON(legacyStorageKey);
+
+      if (legacyCached) {
+        cached = legacyCached;
+        migratedFromLegacy = true;
+      }
+    }
+
     const normalized = normalizeOfficialCacheOnRead(cached);
 
     if (!normalized) {
       return null;
     }
 
-    if (!isTrustedOfficialCacheYears(cached?.years)) {
+    const needsSave =
+      migratedFromLegacy ||
+      !isTrustedOfficialCacheYears(cached?.years) ||
+      normalized.fingerprint !== cached?.fingerprint;
+
+    if (needsSave) {
       try {
         ctx.storage?.setJSON(storageKey, normalized);
+
+        if (
+          migratedFromLegacy &&
+          typeof ctx.storage?.delete === "function"
+        ) {
+          try {
+            ctx.storage.delete(legacyStorageKey);
+          } catch (_) {}
+        }
       } catch (e) {
         warnLog(
           "[Countdown] failed to save normalized official holiday cache:",
@@ -1389,7 +1777,7 @@ function officialRequiredYears(currentYear, todayIso) {
     return [currentYear - 1, currentYear];
   }
 
-  if (parts.m === 12) {
+  if (parts.m >= 11) {
     return [currentYear, currentYear + 1];
   }
 
@@ -1467,14 +1855,15 @@ function pruneCheckedDateByYear(
 function pruneRetryAfterByYear(
   retryAfterByYear,
   currentYear,
-  todayIso
+  todayIso,
+  now = Date.now()
 ) {
   const keep = new Set(
     officialRequestYears(currentYear, todayIso).map(String)
   );
 
   const pruned = {};
-  const now = Date.now();
+  const maxRetryAt = now + OFFICIAL_FAILED_RETRY_INTERVAL_MS;
 
   for (const [year, value] of Object.entries(
     retryAfterByYear || {}
@@ -1484,7 +1873,8 @@ function pruneRetryAfterByYear(
     if (
       keep.has(year) &&
       Number.isFinite(time) &&
-      time > now
+      time > now &&
+      time <= maxRetryAt
     ) {
       pruned[year] = time;
     }
@@ -1580,7 +1970,11 @@ function isOfficialYearRetryBlocked(
     cache?.retryAfterByYear?.[String(year)]
   );
 
-  return Number.isFinite(retryAt) && retryAt > now;
+  return (
+    Number.isFinite(retryAt) &&
+    retryAt > now &&
+    retryAt <= now + OFFICIAL_FAILED_RETRY_INTERVAL_MS
+  );
 }
 
 function getOfficialFetchableYears(
@@ -1687,7 +2081,8 @@ async function loadOfficialHolidayDaily(
 
   const {
     httpTimeoutMs = HTTP_TIMEOUT_MS,
-    forceYearsToFetch = []
+    forceYearsToFetch = [],
+    bypassMissingRetryBackoff = false
   } = options || {};
 
   const hasProvidedOldCache =
@@ -1731,10 +2126,10 @@ async function loadOfficialHolidayDaily(
   const requestedYears =
     uniqueFiniteNumbers(forceYearsToFetch);
 
-  const yearsToFetch = getOfficialFetchableYears(
-    { retryAfterByYear },
-    requestedYears,
-    now
+  const yearsToFetch = requestedYears.filter(
+    year =>
+      !isOfficialYearRetryBlocked({ retryAfterByYear }, year, now) ||
+      (bypassMissingRetryBackoff && !hasOfficialYearData(mergedYears, year))
   );
 
   if (yearsToFetch.length === 0) {
@@ -1790,8 +2185,10 @@ async function loadOfficialHolidayDaily(
       checkedDateByYear[key] = todayIso;
       delete retryAfterByYear[key];
     } else {
-      retryAfterByYear[key] =
-        now + OFFICIAL_FAILED_RETRY_INTERVAL_MS;
+      const retryIntervalMs = hasOfficialYearData(mergedYears, key)
+        ? OFFICIAL_FAILED_RETRY_INTERVAL_MS
+        : OFFICIAL_MISSING_RETRY_INTERVAL_MS;
+      retryAfterByYear[key] = now + retryIntervalMs;
 
       warnLog(
         "[Countdown] failed to fetch official holiday:",
@@ -1858,7 +2255,8 @@ function resolveOfficialRefreshPlan({
   officialHolidayCache,
   currentYear,
   todayIso,
-  hasCachedBaseData = false
+  hasCachedBaseData = false,
+  isCron = false
 }) {
   const requiredYears = uniqueFiniteNumbers(
     officialRequiredYears(currentYear, todayIso)
@@ -1896,33 +2294,36 @@ function resolveOfficialRefreshPlan({
       )
   );
 
-  const yearsNeedingRefresh = uniqueFiniteNumbers([
-    ...missingRequiredYears,
-    ...staleRequiredYears
-  ]);
+  const now = Date.now();
 
-  const blockingYearsToFetch =
-    getOfficialFetchableYears(
-      officialHolidayCache,
-      yearsNeedingRefresh,
-      Date.now()
-    );
+  const fetchableMissingYears = isCron
+    ? missingRequiredYears
+    : getOfficialFetchableYears(
+        officialHolidayCache,
+        missingRequiredYears,
+        now
+      );
 
-  const fetchableYearSet = new Set(
-    blockingYearsToFetch
+  const fetchableStaleYears = getOfficialFetchableYears(
+    officialHolidayCache,
+    staleRequiredYears,
+    now
   );
 
-  const hasFetchableMissingYear =
-    missingRequiredYears.some(year =>
-      fetchableYearSet.has(year)
-    );
+  const blockingYearsToFetch = uniqueFiniteNumbers([
+    ...fetchableMissingYears,
+    ...fetchableStaleYears
+  ]);
+
+  const hasFetchableMissingYear = fetchableMissingYears.length > 0;
 
   return {
     blockingYearsToFetch,
-    shouldBlockRenderForOfficialRefresh:
-      hasFetchableMissingYear ||
-      (blockingYearsToFetch.length > 0 &&
-        !hasCachedBaseData)
+    shouldBlockRenderForOfficialRefresh: isCron
+      ? blockingYearsToFetch.length > 0
+      : hasFetchableMissingYear ||
+        (blockingYearsToFetch.length > 0 &&
+          !hasCachedBaseData)
   };
 }
 
@@ -1955,11 +2356,14 @@ async function refreshOfficialCache({
   currentYear,
   todayIso,
   officialHolidayCache,
-  forceYearsToFetch
+  forceYearsToFetch,
+  isCron = false
 }) {
-  const yearsToFetch = getOfficialFetchableYears(
-    officialHolidayCache,
-    forceYearsToFetch
+  const now = Date.now();
+  const yearsToFetch = uniqueFiniteNumbers(forceYearsToFetch).filter(
+    year =>
+      !isOfficialYearRetryBlocked(officialHolidayCache, year, now) ||
+      (isCron && !hasOfficialYearData(officialHolidayCache?.years, year))
   );
 
   if (yearsToFetch.length === 0) {
@@ -1974,9 +2378,11 @@ async function refreshOfficialCache({
       officialHolidayStorageKey,
       {
         oldCache: officialHolidayCache,
-        httpTimeoutMs:
-          WIDGET_OFFICIAL_HTTP_TIMEOUT_MS,
-        forceYearsToFetch: yearsToFetch
+        httpTimeoutMs: isCron
+          ? CRON_OFFICIAL_HTTP_TIMEOUT_MS
+          : WIDGET_OFFICIAL_HTTP_TIMEOUT_MS,
+        forceYearsToFetch: yearsToFetch,
+        bypassMissingRetryBackoff: isCron
       }
     );
 
@@ -1989,12 +2395,18 @@ async function prepareOfficialHolidayCacheForWidget({
   todayIso,
   dataEnvFingerprint,
   officialHolidayStorageKey,
-  readBaseDailyCache
+  readBaseDailyCache,
+  isCron = false
 }) {
+  const legacyOfficialHolidayKey =
+    `${getLegacyStorageScope(ctx)}:official_holidays:` +
+    `v${OFFICIAL_HOLIDAY_STORAGE_VERSION}`;
+
   let officialHolidayCache =
     readOfficialHolidayCache(
       ctx,
-      officialHolidayStorageKey
+      officialHolidayStorageKey,
+      legacyOfficialHolidayKey
     );
 
   if (officialHolidayCache) {
@@ -2115,7 +2527,8 @@ async function prepareOfficialHolidayCacheForWidget({
     officialHolidayCache,
     currentYear,
     todayIso,
-    hasCachedBaseData: Boolean(cachedBaseData)
+    hasCachedBaseData: Boolean(cachedBaseData),
+    isCron
   });
 
   if (
@@ -2139,7 +2552,8 @@ async function prepareOfficialHolidayCacheForWidget({
         todayIso,
         officialHolidayCache,
         forceYearsToFetch:
-          plan.blockingYearsToFetch
+          plan.blockingYearsToFetch,
+        isCron
       });
 
     ({
@@ -2230,35 +2644,6 @@ function isValidOfficialRange(range) {
   return true;
 }
 
-function parseSlashDateSpec(raw) {
-  const s = String(raw ?? "").trim();
-
-  const annualMatch = s.match(
-    ANNUAL_SLASH_DATE_RE
-  );
-
-  if (annualMatch) {
-    return {
-      type: "annual",
-      month: Number(annualMatch[1]),
-      day: Number(annualMatch[2])
-    };
-  }
-
-  const onceParts = parseSlashYMDParts(s);
-
-  if (onceParts) {
-    return {
-      type: "once",
-      year: onceParts.y,
-      month: onceParts.m,
-      day: onceParts.d
-    };
-  }
-
-  return null;
-}
-
 function slashYMDToMs(dateStr) {
   const parts = parseSlashYMDParts(dateStr);
 
@@ -2301,6 +2686,124 @@ function getOfficialDayMs(day) {
   return isoToMs(day?.date);
 }
 
+function mergeSplitContiguousOfficialGroups(groups) {
+  if (!Array.isArray(groups) || groups.length <= 1) {
+    return Array.isArray(groups) ? groups : [];
+  }
+
+  const merged = [];
+  let blockStart = 0;
+
+  while (blockStart < groups.length) {
+    let blockEnd = blockStart;
+
+    while (
+      blockEnd + 1 < groups.length &&
+      groups[blockEnd + 1].startMs - groups[blockEnd].endMs === DAY_MS
+    ) {
+      blockEnd += 1;
+    }
+
+    if (blockEnd === blockStart) {
+      merged.push(groups[blockStart]);
+      blockStart = blockEnd + 1;
+      continue;
+    }
+
+    const block = groups.slice(blockStart, blockEnd + 1);
+    const tokenSpans = new Map();
+
+    for (let i = 0; i < block.length; i++) {
+      for (const part of splitHolidayNames(block[i].name)) {
+        const span = tokenSpans.get(part);
+
+        if (!span) {
+          tokenSpans.set(part, [i, i]);
+        } else {
+          span[1] = i;
+        }
+      }
+    }
+
+    const rawRanges = [];
+
+    for (const span of tokenSpans.values()) {
+      if (span[1] > span[0]) {
+        rawRanges.push(span);
+      }
+    }
+
+    if (rawRanges.length === 0) {
+      for (const g of block) {
+        merged.push(g);
+      }
+
+      blockStart = blockEnd + 1;
+      continue;
+    }
+
+    rawRanges.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+
+    const collapsed = [];
+
+    for (const [l, r] of rawRanges) {
+      const last = collapsed[collapsed.length - 1];
+
+      if (last && l <= last[1]) {
+        if (r > last[1]) {
+          last[1] = r;
+        }
+      } else {
+        collapsed.push([l, r]);
+      }
+    }
+
+    let cursor = 0;
+
+    for (const [l, r] of collapsed) {
+      while (cursor < l) {
+        merged.push(block[cursor]);
+        cursor += 1;
+      }
+
+      const combinedParts = [];
+      const seenParts = new Set();
+
+      for (let i = l; i <= r; i++) {
+        for (const part of splitHolidayNames(block[i].name)) {
+          if (!seenParts.has(part)) {
+            seenParts.add(part);
+            combinedParts.push(part);
+          }
+        }
+      }
+
+      const firstGroup = block[l];
+      const lastGroup = block[r];
+
+      merged.push({
+        name: combinedParts.length > 0 ? combinedParts.join("、") : firstGroup.name,
+        start: firstGroup.start,
+        end: lastGroup.end,
+        startMs: firstGroup.startMs,
+        endMs: lastGroup.endMs,
+        duration: Math.round((lastGroup.endMs - firstGroup.startMs) / DAY_MS) + 1
+      });
+
+      cursor = r + 1;
+    }
+
+    while (cursor < block.length) {
+      merged.push(block[cursor]);
+      cursor += 1;
+    }
+
+    blockStart = blockEnd + 1;
+  }
+
+  return merged;
+}
+
 function buildOfficialHolidayRangesFromNormalizedDays(
   days
 ) {
@@ -2335,7 +2838,7 @@ function buildOfficialHolidayRangesFromNormalizedDays(
     });
   }
 
-  offDays.sort((a, b) => a.ms - b.ms);
+  offDays.sort((a, b) => a.ms - b.ms || a.name.localeCompare(b.name));
 
   const groups = [];
 
@@ -2366,7 +2869,9 @@ function buildOfficialHolidayRangesFromNormalizedDays(
     }
   }
 
-  return groups.map(group => ({
+  const normalizedGroups = mergeSplitContiguousOfficialGroups(groups);
+
+  return normalizedGroups.map(group => ({
     name: group.name,
     start: group.start,
     end: group.end,
@@ -2481,6 +2986,28 @@ function officialRowDistanceToFallback(
     Math.abs(fallbackMs - startMs),
     Math.abs(fallbackMs - endMs)
   );
+}
+
+function officialRowGapMs(rowA, rowB) {
+  const startA = Number.isFinite(Number(rowA?.[4]))
+    ? Number(rowA[4])
+    : slashYMDToMs(rowA?.[1]);
+  const startB = Number.isFinite(Number(rowB?.[4]))
+    ? Number(rowB[4])
+    : slashYMDToMs(rowB?.[1]);
+
+  if (!Number.isFinite(startA) || !Number.isFinite(startB)) {
+    return 0;
+  }
+
+  const endA = startA + (Math.max(1, Number(rowA?.[2]) || 1) - 1) * DAY_MS;
+  const endB = startB + (Math.max(1, Number(rowB?.[2]) || 1) - 1) * DAY_MS;
+
+  if (startA <= endB && startB <= endA) {
+    return 0;
+  }
+
+  return Math.max(startA - endB, startB - endA);
 }
 
 function toHolidayRowMeta(row) {
@@ -2653,13 +3180,32 @@ function mergeLegalHolidays(
   for (let i = 0; i < officialRows.length; i++) {
     if (usedOfficialIndexes.has(i)) continue;
 
-    if (
-      !partsIntersect(
-        officialRows[i].parts,
-        fallbackTokenSet
-      )
-    ) {
-      merged.push(officialRows[i].row);
+    const official = officialRows[i];
+
+    if (!partsIntersect(official.parts, fallbackTokenSet)) {
+      usedOfficialIndexes.add(i);
+      merged.push(official.row);
+      continue;
+    }
+
+    let overlapsSameName = false;
+
+    for (const usedIdx of usedOfficialIndexes) {
+      const used = officialRows[usedIdx];
+
+      if (!partsIntersect(official.parts, used.partSet)) {
+        continue;
+      }
+
+      if (officialRowGapMs(official.row, used.row) === 0) {
+        overlapsSameName = true;
+        break;
+      }
+    }
+
+    if (!overlapsSameName) {
+      usedOfficialIndexes.add(i);
+      merged.push(official.row);
     }
   }
 
@@ -2670,50 +3216,44 @@ function getOfficialDayInfo(
   officialHolidayCache,
   todayIso
 ) {
-  const parts = parseISODateParts(todayIso);
-
-  if (!parts) {
-    return null;
-  }
-
   const years = officialHolidayCache?.years;
 
-  if (!years || typeof years !== "object") {
+  if (!years || typeof years !== "object" || !todayIso) {
     return null;
   }
 
-  const requiredYears = officialRequiredYears(
-    parts.y,
-    todayIso
-  );
+  const yearKey = todayIso.slice(0, 4);
+  const candidates = [];
 
-  const candidateYears = [
-    parts.y,
-    ...requiredYears.filter(
-      year => year !== parts.y
-    )
-  ];
+  if (Array.isArray(years[yearKey]?.days)) {
+    candidates.push(years[yearKey].days);
+  }
 
-  for (const year of candidateYears) {
-    const days = years[String(year)]?.days;
-
-    if (!Array.isArray(days)) {
-      continue;
-    }
-
-    const found = days.find(
-      day =>
-        day &&
-        day.date === todayIso &&
-        typeof day.isOffDay === "boolean"
-    );
-
-    if (found) {
-      return found;
+  for (const [k, v] of Object.entries(years)) {
+    if (k !== yearKey && Array.isArray(v?.days)) {
+      candidates.push(v.days);
     }
   }
 
-  return null;
+  let matchedWorkday = null;
+
+  for (const days of candidates) {
+    for (const day of days) {
+      if (day?.date !== todayIso) {
+        continue;
+      }
+
+      if (day.isOffDay === true) {
+        return day;
+      }
+
+      if (!matchedWorkday && day.isOffDay === false) {
+        matchedWorkday = day;
+      }
+    }
+  }
+
+  return matchedWorkday;
 }
 
 function isValidMonthDay(y, m, d) {
@@ -2733,274 +3273,293 @@ function isValidMonthDay(y, m, d) {
   return d >= 1 && d <= maxDay;
 }
 
-function parseExclusiveDateSpec(raw) {
-  const spec = parseSlashDateSpec(raw);
+function parseExclusiveDateSpec(rawDate) {
+  let raw = stripInvisibleChars(rawDate, true);
 
-  if (!spec) {
+  if (!raw) {
     return null;
   }
 
-  if (spec.type === "annual") {
-    if (
-      !isValidMonthDay(
-        2000,
-        spec.month,
-        spec.day
-      )
-    ) {
-      return null;
-    }
+  let calendar = "solar";
 
-    return spec;
+  if (LUNAR_PREFIX_RE.test(raw)) {
+    calendar = "lunar";
+    raw = raw.replace(LUNAR_PREFIX_RE, "").trim();
   }
 
-  if (spec.type === "once") {
-    if (
-      spec.year < 1900 ||
-      spec.year > 9999
-    ) {
+  raw = raw.replace(/[-／]/g, "/");
+
+  const annualMatch = ANNUAL_SLASH_DATE_RE.exec(raw);
+
+  if (annualMatch) {
+    const month = Number(annualMatch[1]);
+    const day = Number(annualMatch[2]);
+
+    if (calendar === "lunar") {
+      if (month < 1 || month > 12 || day < 1 || day > 30) {
+        return null;
+      }
+
+      return { calendar: "lunar", kind: "annual", month, day };
+    }
+
+    if (!isValidMonthDay(2000, month, day)) {
       return null;
     }
 
-    if (
-      !isValidMonthDay(
-        spec.year,
-        spec.month,
-        spec.day
-      )
-    ) {
+    return { calendar: "solar", kind: "annual", month, day };
+  }
+
+  const onceMatch = ONCE_SLASH_DATE_RE.exec(raw);
+
+  if (onceMatch) {
+    const year = Number(onceMatch[1]);
+    const month = Number(onceMatch[2]);
+    const day = Number(onceMatch[3]);
+
+    if (calendar === "lunar") {
+      if (
+        !isValidLunarYear(year) ||
+        month < 1 ||
+        month > 12 ||
+        day < 1 ||
+        day > Lunar.mDays(year, month)
+      ) {
+        return null;
+      }
+
+      return { calendar: "lunar", kind: "once", year, month, day };
+    }
+
+    if (year < 1900 || year > 9999 || !isValidMonthDay(year, month, day)) {
       return null;
     }
 
-    return spec;
+    return { calendar: "solar", kind: "once", year, month, day };
   }
 
   return null;
 }
 
 function parseCountdownUserConfig(normalizedEnv) {
-  const getStr = (key, defaultVal = "") =>
-    getStrFromNormalizedEnv(
-      normalizedEnv,
-      key,
-      defaultVal
-    );
+  const enablePrioritySort = getBoolFromNormalizedEnv(
+    normalizedEnv,
+    "ENABLE_PRIORITY_SORT",
+    true
+  );
+  const enableExclusiveWeight = getBoolFromNormalizedEnv(
+    normalizedEnv,
+    "ENABLE_EXCLUSIVE_WEIGHT",
+    true
+  );
 
-  const getBool = (key, defaultVal = true) =>
-    getBoolFromNormalizedEnv(
-      normalizedEnv,
-      key,
-      defaultVal
-    );
+  const customDays = [];
 
-  const pinnedHolidays = [
-    ...new Set(
-      splitNameList(getStr("PINNED_HOLIDAY"))
-    )
-  ];
+  for (let i = 1; i <= 6; i++) {
+    const name = String(normalizedEnv[`EXCLUSIVE_NAME_${i}`] ?? "").trim();
+    const dateStr = String(normalizedEnv[`EXCLUSIVE_DATE_${i}`] ?? "").trim();
+    const spec = parseExclusiveDateSpec(dateStr);
 
-  const customDays = [1, 2, 3, 4, 5, 6]
-    .map(i => {
-      const name = getStr(
-        `EXCLUSIVE_NAME_${i}`
-      );
+    if (name && spec) {
+      customDays.push({ name, spec });
+    }
+  }
 
-      const date = getStr(
-        `EXCLUSIVE_DATE_${i}`
-      );
-
-      return {
-        name,
-        spec: parseExclusiveDateSpec(date)
-      };
-    })
-    .filter(item => item.name && item.spec);
+  const customNames = customDays.map(item => item.name);
+  const pinnedHolidays = decodeNormalizedPinnedHolidays(
+    normalizedEnv.PINNED_HOLIDAY || "",
+    customNames
+  );
 
   return {
-    enablePrioritySort: getBool(
-      "ENABLE_PRIORITY_SORT",
-      true
-    ),
-    enableExclusiveWeight: getBool(
-      "ENABLE_EXCLUSIVE_WEIGHT",
-      true
-    ),
+    enablePrioritySort,
+    enableExclusiveWeight,
     pinnedHolidays,
-    annualCustomDays: customDays.filter(
-      item => item.spec.type === "annual"
-    ),
-    onceCustomDays: customDays.filter(
-      item => item.spec.type === "once"
-    )
+    customDays
   };
 }
 
 function createLunarToSolarConverter() {
   return (y, m, d) => {
-    let resultDate = null;
+    if (!isValidLunarYear(y) || !Number.isInteger(m) || m < 1 || m > 12) {
+      return null;
+    }
 
-    if (
-      isValidLunarYear(y) &&
-      Number.isInteger(m) &&
-      m >= 1 &&
-      m <= 12
-    ) {
-      const monthDays = Lunar.mDays(y, m);
+    const maxDay = Lunar.mDays(y, m);
 
-      if (
-        Number.isInteger(d) &&
-        d >= 1 &&
-        d <= monthDays
-      ) {
-        ensureLunarCumulative(y);
+    if (!Number.isInteger(d) || d < 1 || d > maxDay) {
+      return null;
+    }
 
-        let off =
-          lunarCumulativeCache.off[
-            y - MIN_LUNAR_YEAR
-          ] ?? 0;
+    ensureLunarCumulative(y);
 
-        const info = Lunar.info[y - 1900];
-        const leapMonth = info & 0xf;
+    let off = lunarCumulativeCache.off[y - MIN_LUNAR_YEAR] ?? 0;
+    const info = Lunar.info[y - MIN_LUNAR_YEAR];
+    const lp = info & 0xf;
 
-        for (let i = 1; i < m; i++) {
-          off += Lunar.mDays(y, i);
+    for (let i = 1; i < m; i++) {
+      off += Lunar.mDays(y, i);
 
-          if (
-            leapMonth > 0 &&
-            i === leapMonth
-          ) {
-            off += info & 0x10000 ? 30 : 29;
-          }
-        }
-
-        const date = new Date(
-          Date.UTC(1900, 0, 31) +
-            (off + d - 1) * DAY_MS
-        );
-
-        resultDate = YMD(
-          date.getUTCFullYear(),
-          date.getUTCMonth() + 1,
-          date.getUTCDate()
-        );
+      if (lp > 0 && i === lp) {
+        off += info & 0x10000 ? 30 : 29;
       }
     }
 
-    return resultDate;
+    return msToYMD(LUNAR_BASE_MS + (off + d - 1) * DAY_MS);
   };
+}
+
+function getSolarTermYMD(y, n) {
+  if (!Number.isInteger(y) || y < 1900 || y > 2100) {
+    return null;
+  }
+
+  // Lunar.term 基准 Date.UTC(1900, 0, 6, 2, 5) 已内置东八区偏移，直接取 UTC 年月日即北京时间日期
+  const termDate = Lunar.term(y, n);
+
+  return YMD(
+    termDate.getUTCFullYear(),
+    termDate.getUTCMonth() + 1,
+    termDate.getUTCDate()
+  );
+}
+
+function wDay(y, m, nth, weekday) {
+  const firstWeekday = new Date(Date.UTC(y, m - 1, 1)).getUTCDay();
+  const offset = (weekday - firstWeekday + 7) % 7;
+  const day = 1 + offset + (nth - 1) * 7;
+
+  return isValidMonthDay(y, m, day) ? YMD(y, m, day) : null;
+}
+
+function resolveLunarExclusiveYMD(
+  l2s,
+  year,
+  month,
+  day,
+  allowShortMonthFallback = false
+) {
+  if (!isValidLunarYear(year)) {
+    return null;
+  }
+
+  const maxDay = Lunar.mDays(year, month);
+
+  if (!maxDay) {
+    return null;
+  }
+
+  const actualDay =
+    allowShortMonthFallback && day === 30 && maxDay === 29 ? 29 : day;
+
+  if (actualDay > maxDay) {
+    return null;
+  }
+
+  return l2s(year, month, actualDay);
 }
 
 function buildYearFestivals({
   year: y,
-  annualCustomDays,
+  customDays,
   l2s,
   officialRanges
 }) {
-  const term = n => {
-    if (!isValidLunarYear(y)) return null;
-
-    const bjT = new Date(
-      Lunar.term(y, n).getTime() +
-        BJ_OFFSET_MS
-    );
-
-    return YMD(
-      bjT.getUTCFullYear(),
-      bjT.getUTCMonth() + 1,
-      bjT.getUTCDate()
-    );
-  };
-
-  const wDay = (m, n, w) => {
-    const x =
-      w -
-      new Date(
-        Date.UTC(y, m - 1, 1)
-      ).getUTCDay();
-
-    return YMD(
-      y,
-      m,
-      1 +
-        (x < 0 ? x + 7 : x) +
-        (n - 1) * 7
-    );
-  };
+  const springFestivalYMD = l2s(y, 1, 1);
+  const springFestivalMs = springFestivalYMD
+    ? slashYMDToMs(springFestivalYMD)
+    : NaN;
+  const isPost2025Legal = y >= 2025;
+  const fallbackSpringStartYMD =
+    isPost2025Legal && Number.isFinite(springFestivalMs)
+      ? msToYMD(springFestivalMs - DAY_MS)
+      : springFestivalYMD;
 
   const fallbackLegal = [
     ["元旦", YMD(y, 1, 1), 1],
-    ["春节", l2s(y, 1, 1), 3],
-    ["清明节", term(7), 1],
-    ["劳动节", YMD(y, 5, 1), 1],
+    ["春节", fallbackSpringStartYMD, isPost2025Legal ? 4 : 3],
+    ["清明节", getSolarTermYMD(y, 7), 1],
+    ["劳动节", YMD(y, 5, 1), isPost2025Legal ? 2 : 1],
     ["端午节", l2s(y, 5, 5), 1],
     ["中秋节", l2s(y, 8, 15), 1],
     ["国庆节", YMD(y, 10, 1), 3]
   ];
 
-  const officialLegal =
-    getOfficialLegalHolidaysFromRanges(
-      officialRanges,
-      y
-    );
+  const officialLegal = getOfficialLegalHolidaysFromRanges(
+    officialRanges,
+    y
+  );
+  const legal = mergeLegalHolidays(fallbackLegal, officialLegal);
 
-  return {
-    legal: mergeLegalHolidays(
-      fallbackLegal,
-      officialLegal
-    ),
+  const chuxiYMD = isValidLunarYear(y)
+    ? l2s(y, 12, Lunar.mDays(y, 12))
+    : null;
 
-    exclusive: annualCustomDays.map(item => {
-      const { month, day } = item.spec;
+  const folk = [
+    ["元宵节", l2s(y, 1, 15), 1],
+    ["龙抬头", l2s(y, 2, 2), 1],
+    ["七夕节", l2s(y, 7, 7), 1],
+    ["中元节", l2s(y, 7, 15), 1],
+    ["重阳节", l2s(y, 9, 9), 1],
+    ["寒衣节", l2s(y, 10, 1), 1],
+    ["腊八节", l2s(y, 12, 8), 1],
+    ["小年", l2s(y, 12, 23), 1],
+    ["除夕", chuxiYMD, 1]
+  ];
 
-      return [
-        item.name,
-        isValidMonthDay(y, month, day)
-          ? YMD(y, month, day)
-          : null,
-        1,
-        "custom"
-      ];
-    }),
+  const intl = [
+    ["情人节", YMD(y, 2, 14), 1],
+    ["妇女节", YMD(y, 3, 8), 1],
+    ["母亲节", wDay(y, 5, 2, 0), 1],
+    ["儿童节", YMD(y, 6, 1), 1],
+    ["父亲节", wDay(y, 6, 3, 0), 1],
+    ["万圣节", YMD(y, 10, 31), 1],
+    ["感恩节", wDay(y, 11, 4, 4), 1],
+    ["平安夜", YMD(y, 12, 24), 1],
+    ["圣诞节", YMD(y, 12, 25), 1]
+  ];
 
-    folk: [
-      ["元宵节", l2s(y, 1, 15), 1],
-      ["龙抬头", l2s(y, 2, 2), 1],
-      ["七夕节", l2s(y, 7, 7), 1],
-      ["中元节", l2s(y, 7, 15), 1],
-      ["重阳节", l2s(y, 9, 9), 1],
-      ["寒衣节", l2s(y, 10, 1), 1],
-      ["腊八节", l2s(y, 12, 8), 1],
-      ["小年", l2s(y, 12, 23), 1],
-      [
-        "除夕",
-        l2s(y, 12, Lunar.mDays(y, 12)),
-        1
-      ]
-    ],
+  const exclusive = [];
 
-    intl: [
-      ["情人节", YMD(y, 2, 14), 1],
-      ["妇女节", YMD(y, 3, 8), 1],
-      ["母亲节", wDay(5, 2, 0), 1],
-      ["儿童节", YMD(y, 6, 1), 1],
-      ["父亲节", wDay(6, 3, 0), 1],
-      ["万圣节", YMD(y, 10, 31), 1],
-      ["感恩节", wDay(11, 4, 4), 1],
-      ["平安夜", YMD(y, 12, 24), 1],
-      ["圣诞节", YMD(y, 12, 25), 1]
-    ]
-  };
+  for (const item of customDays) {
+    if (item.spec.kind !== "annual") {
+      continue;
+    }
+
+    let ymd = null;
+
+    if (item.spec.calendar === "lunar") {
+      ymd = resolveLunarExclusiveYMD(
+        l2s,
+        y,
+        item.spec.month,
+        item.spec.day,
+        true
+      );
+    } else if (isValidMonthDay(y, item.spec.month, item.spec.day)) {
+      ymd = YMD(y, item.spec.month, item.spec.day);
+    }
+
+    if (ymd) {
+      exclusive.push([item.name, ymd, 1, "custom"]);
+    }
+  }
+
+  return { legal, folk, intl, exclusive };
 }
 
 function compareTodayItems(a, b) {
-  const pa = a.priority ?? 0;
-  const pb = b.priority ?? 0;
+  const partsCountA =
+    a.sourceKind === "custom" ? 1 : splitHolidayNames(a.name).length;
+  const partsCountB =
+    b.sourceKind === "custom" ? 1 : splitHolidayNames(b.name).length;
 
-  if (pb !== pa) return pb - pa;
-  if (b.diff !== a.diff) return b.diff - a.diff;
-
-  return String(a.name).localeCompare(
-    String(b.name)
+  return (
+    (b.priority ?? 0) - (a.priority ?? 0) ||
+    b.diff - a.diff ||
+    partsCountB - partsCountA ||
+    (Number(b.duration) || 1) - (Number(a.duration) || 1) ||
+    String(a.name).localeCompare(String(b.name))
   );
 }
 
@@ -3008,148 +3567,19 @@ function createPriorityResolver(
   enablePrioritySort,
   enableExclusiveWeight
 ) {
-  return (name, cat, sourceKind) => {
+  return (cat, name, sourceKind) => {
     if (!enablePrioritySort) return 1;
 
     if (sourceKind === "custom") {
       return enableExclusiveWeight
         ? 9
-        : basePriority[cat] ?? 1;
+        : basePriority[cat] ?? 2;
     }
 
-    const special =
-      getSpecialHolidayPriority(name);
+    const special = getSpecialHolidayPriority(name);
 
     return special ?? basePriority[cat] ?? 1;
   };
-}
-
-function finalizeCountdownResult({
-  rawResult,
-  todayItemMap,
-  pinnedMap,
-  pinnedHolidays,
-  pinnedTokenSet,
-  enablePrioritySort
-}) {
-  const todayItems = Array.from(
-    todayItemMap.values()
-  ).sort(compareTodayItems);
-
-  const displayTodayItems =
-    dedupeHolidayItemsByToken(todayItems);
-
-  const todayFestTokenSet = new Set();
-
-  for (const item of displayTodayItems) {
-    addHolidayNameTokens(
-      todayFestTokenSet,
-      item.name
-    );
-  }
-
-  const result = {};
-
-  for (const cat of CATEGORY_KEYS) {
-    result[cat] = Array.from(
-      rawResult[cat].values()
-    )
-      .filter(i => {
-        const parts =
-          splitHolidayNames(i.name);
-
-        if (
-          partsIntersect(
-            parts,
-            pinnedTokenSet
-          )
-        ) {
-          return false;
-        }
-
-        if (
-          partsIntersect(
-            parts,
-            todayFestTokenSet
-          )
-        ) {
-          return false;
-        }
-
-        return true;
-      })
-      .sort((a, b) => {
-        if (a.diff !== b.diff) {
-          return a.diff - b.diff;
-        }
-
-        return enablePrioritySort
-          ? b.priority - a.priority
-          : 0;
-      })
-      .slice(0, 7)
-      .map(toPublicCountdownItem);
-  }
-
-  const todayNoticeText =
-    displayTodayItems.length > 0
-      ? formatTodayFestGroup(
-          displayTodayItems
-        )
-      : "";
-
-  const pinnedData = pinnedHolidays
-    .filter(n => {
-      if (!pinnedMap.has(n)) return false;
-
-      return !partsIntersect(
-        splitHolidayNames(n),
-        todayFestTokenSet
-      );
-    })
-    .map(n => ({
-      name: n,
-      diff: pinnedMap.get(n)
-    }))
-    .sort((a, b) => a.diff - b.diff);
-
-  return {
-    result,
-    todayNoticeText,
-    pinnedData,
-    todayItems:
-      todayItems.map(toPublicCountdownItem)
-  };
-}
-
-function createCountdownCollectionState() {
-  const rawResult = {};
-
-  for (const cat of CATEGORY_KEYS) {
-    rawResult[cat] = new Map();
-  }
-
-  return {
-    rawResult,
-    todayItemMap: new Map(),
-    pinnedMap: new Map(),
-    pinnedTokenSet: new Set()
-  };
-}
-
-function buildPinnedHolidayPartsMap(
-  pinnedHolidays
-) {
-  const pinnedHolidayPartsMap = new Map();
-
-  for (const pinnedName of pinnedHolidays) {
-    pinnedHolidayPartsMap.set(
-      pinnedName,
-      new Set(splitHolidayNames(pinnedName))
-    );
-  }
-
-  return pinnedHolidayPartsMap;
 }
 
 function addTodayCountdownItem(
@@ -3157,151 +3587,304 @@ function addTodayCountdownItem(
   name,
   diff,
   priority,
-  duration = 1
+  duration = 1,
+  sourceKind = "builtin"
 ) {
-  const key = String(name);
-
+  const key = `${sourceKind === "custom" ? "custom" : "std"}:${name}`;
   const nextItem = {
     name,
     diff,
-    duration,
-    priority: priority + 100
+    duration: Math.max(1, Number(duration) || 1),
+    priority: priority + 100,
+    sourceKind
   };
-
-  const oldItem =
-    state.todayItemMap.get(key);
+  const prev = state.todayItemMap.get(key);
 
   if (
-    !oldItem ||
-    nextItem.priority > oldItem.priority ||
-    (nextItem.priority === oldItem.priority &&
-      nextItem.diff > oldItem.diff)
+    !prev ||
+    nextItem.priority > prev.priority ||
+    (nextItem.priority === prev.priority && nextItem.diff > prev.diff) ||
+    (nextItem.priority === prev.priority &&
+      nextItem.diff === prev.diff &&
+      nextItem.duration > prev.duration)
   ) {
     state.todayItemMap.set(key, nextItem);
   }
 }
 
-function updatePinnedCountdown(
+function addCategoryCountdownItem(
   state,
-  collectCtx,
+  cat,
   name,
-  diff
+  diff,
+  priority,
+  duration = 1,
+  sourceKind = "builtin"
 ) {
-  const {
-    pinnedHolidays,
-    pinnedHolidayPartsMap
-  } = collectCtx;
+  const bucket = state.rawResult[cat];
 
-  if (
-    !Array.isArray(pinnedHolidays) ||
-    pinnedHolidays.length === 0
-  ) {
+  if (!bucket) {
     return;
   }
 
-  const nameParts = splitHolidayNames(name);
+  const key = String(name);
+  const nextItem = {
+    name,
+    diff,
+    duration: Math.max(1, Number(duration) || 1),
+    priority,
+    sourceKind
+  };
+  const prev = bucket.get(key);
 
-  for (const pinnedName of pinnedHolidays) {
-    const pinnedPartSet =
-      pinnedHolidayPartsMap.get(pinnedName);
+  if (
+    !prev ||
+    nextItem.diff < prev.diff ||
+    (nextItem.diff === prev.diff && nextItem.priority > prev.priority)
+  ) {
+    bucket.set(key, nextItem);
+  }
+}
 
-    if (
-      !partsIntersect(
-        nameParts,
-        pinnedPartSet
-      )
-    ) {
+function updatePinnedCountdown(
+  state,
+  name,
+  diff,
+  duration,
+  sourceKind = "builtin"
+) {
+  if (diff <= 0 || state.pinnedHolidayPartsMap.size === 0) {
+    return;
+  }
+
+  const isCustom = sourceKind === "custom";
+  const normalizedName = normalizeHolidayMatchName(name);
+
+  if (!normalizedName) {
+    return;
+  }
+
+  const nameParts = isCustom ? [normalizedName] : splitHolidayNames(name);
+
+  if (nameParts.length === 0) {
+    return;
+  }
+
+  const namePartSet = isCustom ? null : new Set(nameParts);
+
+  for (const [pinnedName, pinnedParts] of state.pinnedHolidayPartsMap.entries()) {
+    const matched = isCustom
+      ? pinnedName === normalizedName
+      : partsIntersect(pinnedParts, namePartSet);
+
+    if (!matched) {
       continue;
     }
 
-    const oldPinnedDiff =
-      state.pinnedMap.get(pinnedName);
+    const prev = state.pinnedMap.get(pinnedName);
 
-    if (
-      oldPinnedDiff === undefined ||
-      diff < oldPinnedDiff
-    ) {
-      state.pinnedMap.set(
-        pinnedName,
-        diff
-      );
+    if (!prev || diff < prev.diff) {
+      const displayLabel = isCustom
+        ? normalizedName
+        : nameParts.length > 1
+          ? name
+          : pinnedName;
+      const coveredCustomNames = new Set();
 
-      addHolidayNameTokens(
-        state.pinnedTokenSet,
-        pinnedName
-      );
+      if (isCustom) {
+        coveredCustomNames.add(normalizedName);
+      }
+
+      state.pinnedMap.set(pinnedName, {
+        name: displayLabel,
+        diff,
+        duration: Math.max(1, Number(duration) || 1),
+        sourceKind,
+        coversCustom: isCustom,
+        coversBuiltin: !isCustom,
+        coveredCustomNames,
+        order: state.pinnedOrderMap.get(pinnedName) ?? Number.MAX_SAFE_INTEGER
+      });
+    } else if (diff === prev.diff) {
+      if (isCustom) {
+        prev.coversCustom = true;
+
+        if (!prev.coveredCustomNames) {
+          prev.coveredCustomNames = new Set();
+        }
+
+        prev.coveredCustomNames.add(normalizedName);
+      } else {
+        const safeDuration = Math.max(1, Number(duration) || 1);
+
+        if (safeDuration > prev.duration) {
+          prev.duration = safeDuration;
+        }
+
+        const prevWasPureCustom =
+          prev.sourceKind === "custom" && !prev.coversBuiltin;
+
+        prev.coversBuiltin = true;
+
+        if (prevWasPureCustom) {
+          prev.sourceKind = "builtin";
+        }
+
+        const prevPartsCount = splitHolidayNames(prev.name).length;
+
+        if (nameParts.length > 1 && nameParts.length > prevPartsCount) {
+          prev.name = name;
+        }
+      }
     }
   }
 }
 
-function addCountdownFestival(
-  state,
-  collectCtx,
-  cat,
-  name,
-  dateStr,
-  duration = 1,
-  sourceKind = ""
-) {
-  if (!name || !dateStr) return;
+function isHiddenByMatchSets(item, nonCustomTokenSet, customNameSet) {
+  if (item.coversCustom || item.coversBuiltin) {
+    let customHidden = false;
 
-  const parseDate =
-    collectCtx.parseSlashYMDPartsCached ||
-    parseSlashYMDParts;
+    if (item.coversCustom) {
+      if (item.coveredCustomNames && item.coveredCustomNames.size > 0) {
+        for (const customName of item.coveredCustomNames) {
+          if (customNameSet.has(customName)) {
+            customHidden = true;
+            break;
+          }
+        }
+      } else {
+        customHidden = customNameSet.has(normalizeHolidayMatchName(item.name));
+      }
+    }
 
-  const dateParts = parseDate(dateStr);
+    const builtinHidden =
+      Boolean(item.coversBuiltin) &&
+      holidayNameMatchesTokenSet(item.name, nonCustomTokenSet);
 
-  if (!dateParts) {
-    return;
+    return customHidden || builtinHidden;
   }
 
-  const diff =
-    (dateParts.ms - collectCtx.todayMs) /
-    DAY_MS;
-
-  const priority = collectCtx.getPriority(
-    name,
-    cat,
-    sourceKind
-  );
-
-  const safeDuration = Math.max(
-    1,
-    Number(duration) || 1
-  );
-
-  if (diff <= 0 && diff > -safeDuration) {
-    addTodayCountdownItem(
-      state,
-      name,
-      diff,
-      priority,
-      safeDuration
-    );
-
-    return;
+  if (item.sourceKind === "custom") {
+    return customNameSet.has(normalizeHolidayMatchName(item.name));
   }
 
-  if (diff > 0) {
-    updatePinnedCountdown(
-      state,
-      collectCtx,
-      name,
-      diff
-    );
+  return holidayNameMatchesTokenSet(item.name, nonCustomTokenSet);
+}
 
-    const old =
-      state.rawResult[cat].get(name);
+function finalizeCountdownResult(state, enablePrioritySort) {
+  const sortedToday = Array.from(state.todayItemMap.values()).sort(
+    compareTodayItems
+  );
+  const dedupedToday = dedupeHolidayItemsByToken(sortedToday);
+  const todayItems = sortedToday.map(toPublicCountdownItem);
+  const todayNoticeText =
+    dedupedToday.length > 0 ? formatTodayFestGroup(dedupedToday) : "";
 
-    if (!old || diff < old.diff) {
-      state.rawResult[cat].set(name, {
-        name,
-        diff,
-        duration: safeDuration,
-        priority
-      });
+  const todayNonCustomTokenSet = new Set();
+  const todayCustomNameSet = new Set();
+
+  for (const item of sortedToday) {
+    if (item.sourceKind === "custom") {
+      const normName = normalizeHolidayMatchName(item.name);
+
+      if (normName) {
+        todayCustomNameSet.add(normName);
+      }
+    } else {
+      addHolidayNameTokens(todayNonCustomTokenSet, item.name);
     }
   }
+
+  const sortedPinned = Array.from(state.pinnedMap.values())
+    .filter(
+      item =>
+        !isHiddenByMatchSets(item, todayNonCustomTokenSet, todayCustomNameSet)
+    )
+    .sort((a, b) => {
+      const diffCmp = a.diff - b.diff;
+
+      if (diffCmp !== 0) {
+        return diffCmp;
+      }
+
+      const orderA =
+        a.order ?? state.pinnedOrderMap.get(a.name) ?? Number.MAX_SAFE_INTEGER;
+      const orderB =
+        b.order ?? state.pinnedOrderMap.get(b.name) ?? Number.MAX_SAFE_INTEGER;
+
+      return orderA - orderB || String(a.name).localeCompare(String(b.name));
+    });
+
+  const dedupedPinned = dedupeHolidayItemsByToken(sortedPinned);
+  const pinnedData = dedupedPinned.map(toPublicCountdownItem);
+
+  const activePinnedNonCustomTokenSet = new Set();
+  const activePinnedCustomNameSet = new Set();
+
+  for (const item of dedupedPinned.slice(0, TOP_PINNED_DISPLAY_LIMIT)) {
+    if (item.coversCustom || item.sourceKind === "custom") {
+      if (item.coveredCustomNames && item.coveredCustomNames.size > 0) {
+        for (const customName of item.coveredCustomNames) {
+          activePinnedCustomNameSet.add(customName);
+        }
+      } else {
+        const normName = normalizeHolidayMatchName(item.name);
+
+        if (normName) {
+          activePinnedCustomNameSet.add(normName);
+        }
+      }
+    }
+
+    if (item.coversBuiltin || item.sourceKind !== "custom") {
+      addHolidayNameTokens(activePinnedNonCustomTokenSet, item.name);
+    }
+  }
+
+  const result = {};
+
+  for (const cat of CATEGORY_KEYS) {
+    result[cat] = Array.from(state.rawResult[cat].values())
+      .filter(
+        item =>
+          !isHiddenByMatchSets(
+            item,
+            todayNonCustomTokenSet,
+            todayCustomNameSet
+          ) &&
+          !isHiddenByMatchSets(
+            item,
+            activePinnedNonCustomTokenSet,
+            activePinnedCustomNameSet
+          )
+      )
+      .sort((a, b) => {
+        const diffCmp = a.diff - b.diff;
+
+        if (diffCmp !== 0) {
+          return diffCmp;
+        }
+
+        if (enablePrioritySort) {
+          const prioCmp = b.priority - a.priority;
+
+          if (prioCmp !== 0) {
+            return prioCmp;
+          }
+        }
+
+        return String(a.name).localeCompare(String(b.name));
+      })
+      .slice(0, CATEGORY_CACHE_LIMIT)
+      .map(toPublicCountdownItem);
+  }
+
+  return {
+    result,
+    todayNoticeText,
+    pinnedData,
+    todayItems
+  };
 }
 
 function buildCountdownData({
@@ -3310,129 +3893,188 @@ function buildCountdownData({
   year: Y,
   todayMs
 }) {
-  const officialRanges =
-    buildOfficialHolidayRangeCache(
-      officialHolidayCache
-    );
+  const userConfig = parseCountdownUserConfig(normalizedEnv);
+  const resolvePriority = createPriorityResolver(
+    userConfig.enablePrioritySort,
+    userConfig.enableExclusiveWeight
+  );
+  const officialRanges = buildOfficialHolidayRangeCache(officialHolidayCache);
+  const l2s = createLunarToSolarConverter();
 
-  const userConfig =
-    parseCountdownUserConfig(normalizedEnv);
+  const customNameSet = new Set(
+    userConfig.customDays
+      .map(item => normalizeHolidayMatchName(item.name))
+      .filter(Boolean)
+  );
+  const pinnedHolidayPartsMap = new Map();
+  const pinnedOrderMap = new Map();
 
-  const {
-    enablePrioritySort,
-    enableExclusiveWeight,
-    pinnedHolidays,
-    annualCustomDays,
-    onceCustomDays
-  } = userConfig;
+  userConfig.pinnedHolidays.forEach((pinned, idx) => {
+    const parts = customNameSet.has(pinned)
+      ? [pinned]
+      : splitHolidayNames(pinned);
 
-  const state =
-    createCountdownCollectionState();
+    if (parts.length > 0) {
+      pinnedHolidayPartsMap.set(pinned, parts);
+      pinnedOrderMap.set(pinned, idx);
+    }
+  });
 
-  const pinnedHolidayPartsMap =
-    buildPinnedHolidayPartsMap(
-      pinnedHolidays
-    );
+  const state = {
+    rawResult: {
+      legal: new Map(),
+      folk: new Map(),
+      intl: new Map(),
+      exclusive: new Map()
+    },
+    todayItemMap: new Map(),
+    pinnedMap: new Map(),
+    pinnedOrderMap,
+    pinnedHolidayPartsMap
+  };
 
-  const l2s =
-    createLunarToSolarConverter();
+  const slashCache = new Map();
 
-  const getPriority =
-    createPriorityResolver(
-      enablePrioritySort,
-      enableExclusiveWeight
-    );
+  const parseYMD = dateStr => {
+    if (!dateStr) {
+      return null;
+    }
 
-  const slashYmdPartsCache = new Map();
+    if (slashCache.has(dateStr)) {
+      return slashCache.get(dateStr);
+    }
 
-  const parseSlashYMDPartsCached =
-    dateStr => {
-      if (
-        slashYmdPartsCache.has(dateStr)
-      ) {
-        return slashYmdPartsCache.get(
-          dateStr
-        );
+    const parsed = parseSlashYMDParts(dateStr);
+
+    slashCache.set(dateStr, parsed);
+    return parsed;
+  };
+
+  const addCountdownFestival = (cat, row) => {
+    if (!Array.isArray(row)) {
+      return;
+    }
+
+    const name = typeof row[0] === "string" ? row[0].trim() : "";
+    const dateStr = typeof row[1] === "string" ? row[1].trim() : "";
+
+    if (!name || !dateStr) {
+      return;
+    }
+
+    const safeDuration = Math.max(1, Number(row[2]) || 1);
+    const sourceKind = row[3] || "builtin";
+    const msFromRow = Number(row[4]);
+    let dateMs = Number.isFinite(msFromRow) ? msFromRow : NaN;
+
+    if (!Number.isFinite(dateMs)) {
+      const parsed = parseYMD(dateStr);
+
+      if (!parsed) {
+        return;
       }
 
-      const parts =
-        parseSlashYMDParts(dateStr);
+      dateMs = parsed.ms;
+    }
 
-      slashYmdPartsCache.set(
-        dateStr,
-        parts
+    const diff = Math.round((dateMs - todayMs) / DAY_MS);
+
+    if (diff <= -safeDuration) {
+      return;
+    }
+
+    const priority = resolvePriority(cat, name, sourceKind);
+
+    if (diff <= 0) {
+      addTodayCountdownItem(
+        state,
+        name,
+        diff,
+        priority,
+        safeDuration,
+        sourceKind
       );
-
-      return parts;
-    };
-
-  const collectCtx = {
-    todayMs,
-    getPriority,
-    pinnedHolidays,
-    pinnedHolidayPartsMap,
-    parseSlashYMDPartsCached
+    } else {
+      addCategoryCountdownItem(
+        state,
+        cat,
+        name,
+        diff,
+        priority,
+        safeDuration,
+        sourceKind
+      );
+      updatePinnedCountdown(state, name, diff, safeDuration, sourceKind);
+    }
   };
 
   const yearsToScan = [Y - 1, Y, Y + 1];
 
   for (const y of yearsToScan) {
-    const f = buildYearFestivals({
+    const festivals = buildYearFestivals({
       year: y,
-      annualCustomDays,
+      customDays: userConfig.customDays,
       l2s,
       officialRanges
     });
 
     for (const cat of CATEGORY_KEYS) {
-      for (
-        const [
-          name,
-          dateStr,
-          duration = 1,
-          sourceKind = ""
-        ] of f[cat]
-      ) {
-        addCountdownFestival(
-          state,
-          collectCtx,
-          cat,
-          name,
-          dateStr,
-          duration,
-          sourceKind
-        );
+      for (const row of festivals[cat]) {
+        addCountdownFestival(cat, row);
       }
     }
   }
 
-  for (const item of onceCustomDays) {
-    const {
-      year,
-      month,
-      day
-    } = item.spec;
+  // 公历每年 2/29 无法被 [Y-1, Y, Y+1] 窗口覆盖（闰年间隔 4 年，跨世纪平年可达 8 年）
+  for (const item of userConfig.customDays) {
+    if (
+      item.spec.kind !== "annual" ||
+      item.spec.calendar !== "solar" ||
+      item.spec.month !== 2 ||
+      item.spec.day !== 29
+    ) {
+      continue;
+    }
 
-    addCountdownFestival(
-      state,
-      collectCtx,
-      "exclusive",
-      item.name,
-      YMD(year, month, day),
-      1,
-      "custom"
-    );
+    for (let offset = 2; offset <= 8; offset++) {
+      const candidateYear = Y + offset;
+
+      if (isValidMonthDay(candidateYear, 2, 29)) {
+        addCountdownFestival("exclusive", [
+          item.name,
+          YMD(candidateYear, 2, 29),
+          1,
+          "custom"
+        ]);
+        break;
+      }
+    }
   }
 
-  return finalizeCountdownResult({
-    rawResult: state.rawResult,
-    todayItemMap: state.todayItemMap,
-    pinnedMap: state.pinnedMap,
-    pinnedHolidays,
-    pinnedTokenSet:
-      state.pinnedTokenSet,
-    enablePrioritySort
-  });
+  for (const item of userConfig.customDays) {
+    if (item.spec.kind !== "once") {
+      continue;
+    }
+
+    let ymd = null;
+
+    if (item.spec.calendar === "lunar") {
+      ymd = resolveLunarExclusiveYMD(
+        l2s,
+        item.spec.year,
+        item.spec.month,
+        item.spec.day
+      );
+    } else {
+      ymd = YMD(item.spec.year, item.spec.month, item.spec.day);
+    }
+
+    if (ymd) {
+      addCountdownFestival("exclusive", [item.name, ymd, 1, "custom"]);
+    }
+  }
+
+  return finalizeCountdownResult(state, userConfig.enablePrioritySort);
 }
 
 function isValidCountdownResult(result) {
@@ -3442,9 +4084,7 @@ function isValidCountdownResult(result) {
     CATEGORY_KEYS.every(
       key =>
         Array.isArray(result[key]) &&
-        result[key].every(
-          isValidCountdownItem
-        )
+        result[key].every(isValidCountdownItem)
     )
   );
 }
@@ -3454,158 +4094,300 @@ function isValidBaseDailyPayload(payload) {
     payload &&
     typeof payload === "object" &&
     isValidCountdownResult(payload.result) &&
-    typeof payload.todayNoticeText ===
-      "string" &&
+    typeof payload.todayNoticeText === "string" &&
     Array.isArray(payload.pinnedData) &&
-    payload.pinnedData.every(
-      isValidPinnedItem
-    ) &&
+    payload.pinnedData.every(isValidCountdownItem) &&
     Array.isArray(payload.todayItems) &&
-    payload.todayItems.every(
-      isValidCountdownItem
-    )
+    payload.todayItems.every(isValidCountdownItem)
   );
+}
+
+function readStorageJSONDetailed(ctx, key) {
+  if (!ctx?.storage || !key) {
+    return { ok: false, value: null };
+  }
+
+  try {
+    return { ok: true, value: ctx.storage.getJSON(key) };
+  } catch (e) {
+    warnLog(`[Countdown] failed to read storage (${key}):`, e);
+    return { ok: false, value: null };
+  }
+}
+
+function readStorageJSON(ctx, key) {
+  return readStorageJSONDetailed(ctx, key).value;
+}
+
+function writeStorageJSON(ctx, key, value) {
+  if (!ctx?.storage || !key) {
+    return false;
+  }
+
+  try {
+    ctx.storage.setJSON(key, value);
+    return true;
+  } catch (e) {
+    warnLog(`[Countdown] failed to write storage (${key}):`, e);
+    return false;
+  }
+}
+
+function acquireNotifyCronLease(ctx, nowMs) {
+  const owner = `${nowMs}:${Math.random().toString(36).slice(2, 8)}`;
+
+  if (
+    writeStorageJSON(ctx, NOTIFY_CRON_LEASE_KEY, {
+      until: nowMs + NOTIFY_CRON_LEASE_MS,
+      owner
+    })
+  ) {
+    return owner;
+  }
+
+  return null;
+}
+
+function releaseNotifyCronLease(ctx, owner = "") {
+  if (owner) {
+    const current = readStorageJSON(ctx, NOTIFY_CRON_LEASE_KEY);
+
+    if (current?.owner && current.owner !== owner) {
+      return;
+    }
+  }
+
+  writeStorageJSON(ctx, NOTIFY_CRON_LEASE_KEY, { until: 0, owner: "" });
+}
+
+function getActiveNotifyCronLeaseUntil(ctx, nowMs) {
+  const lease = readStorageJSON(ctx, NOTIFY_CRON_LEASE_KEY);
+  const until = Number(lease?.until);
+
+  if (
+    Number.isFinite(until) &&
+    until > nowMs &&
+    until <= nowMs + NOTIFY_CRON_LEASE_MS
+  ) {
+    return until;
+  }
+
+  return 0;
 }
 
 function notifyTodayIfNeeded(
   ctx,
-  notifyKey,
-  notifyDate,
-  todayItems
+  enableNotify,
+  dateCtx,
+  todayItems,
+  isCron
 ) {
-  if (
-    typeof ctx.notify !== "function" ||
-    !ctx.storage ||
-    !Array.isArray(todayItems) ||
-    todayItems.length === 0
-  ) {
-    return;
+  if (!enableNotify) {
+    return { sent: false, reason: "disabled" };
   }
 
-  const readNotifyState = key => {
-    if (!key) return {};
+  if (typeof ctx.notify !== "function" || !ctx.storage) {
+    return { sent: false, reason: "unavailable" };
+  }
 
-    try {
-      const value =
-        ctx.storage.getJSON(key);
+  const nowMs = Date.now();
+  const bjNow = new Date(nowMs + BJ_OFFSET_MS);
+  const bjHour = bjNow.getUTCHours();
+  const bjMinute = bjNow.getUTCMinutes();
+  const todayMorningRefreshMs =
+    Date.UTC(
+      dateCtx.year,
+      dateCtx.month - 1,
+      dateCtx.day,
+      NOTIFY_PANEL_START_HOUR,
+      NOTIFY_PANEL_CRON_GRACE_MINUTES
+    ) - BJ_OFFSET_MS;
 
-      return value &&
-        typeof value === "object"
-        ? value
-        : {};
-    } catch (e) {
-      warnLog(
-        "[Countdown] failed to read notify state:",
-        e
+  if (!isCron && bjHour < NOTIFY_PANEL_START_HOUR) {
+    return {
+      sent: false,
+      reason: "before_morning_window",
+      retryAt: todayMorningRefreshMs
+    };
+  }
+
+  if (!isCron) {
+    if (
+      bjHour === NOTIFY_PANEL_START_HOUR &&
+      bjMinute < NOTIFY_PANEL_CRON_GRACE_MINUTES
+    ) {
+      return {
+        sent: false,
+        reason: "cron_grace_window",
+        retryAt: todayMorningRefreshMs
+      };
+    }
+
+    const leaseUntil = getActiveNotifyCronLeaseUntil(ctx, nowMs);
+
+    if (leaseUntil > 0) {
+      const retryAt = Math.max(
+        leaseUntil + 1000,
+        nowMs < todayMorningRefreshMs ? todayMorningRefreshMs : 0
       );
 
-      return {};
+      return { sent: false, reason: "cron_in_flight", retryAt };
     }
-  };
+  }
 
-  const writeNotifyState = (
-    key,
-    value,
-    errorMessage
-  ) => {
-    if (!key) return false;
+  if (!Array.isArray(todayItems) || todayItems.length === 0) {
+    return { sent: false, reason: "no_today_items" };
+  }
 
-    try {
-      ctx.storage.setJSON(key, value);
-      return true;
-    } catch (e) {
-      warnLog(errorMessage, e);
-      return false;
-    }
-  };
+  const todayIso = dateCtx.todayIso;
+  const todayStartItems = dedupeHolidayItemsByToken(
+    todayItems.filter(
+      item =>
+        item &&
+        Number(item.diff) === 0 &&
+        typeof item.name === "string" &&
+        item.name.trim()
+    )
+  );
+  const todayStartNames = Array.from(
+    new Set(todayStartItems.map(item => item.name.trim()))
+  );
 
-  try {
-    const notifyNames = [
-      ...new Set(
-        todayItems
-          .filter(
-            i => i && i.diff === 0
-          )
-          .map(i => i.name)
-          .filter(Boolean)
-      )
-    ];
+  if (todayStartNames.length === 0) {
+    return { sent: false, reason: "no_first_day_items" };
+  }
 
-    if (notifyNames.length === 0) {
-      return;
-    }
+  const stateRead = readStorageJSONDetailed(ctx, NOTIFY_KEY);
 
-    const now = Date.now();
+  if (!stateRead.ok) {
+    return { sent: false, reason: "storage_error" };
+  }
 
-    const currentNotifyState =
-      readNotifyState(notifyKey);
+  let prevState = stateRead.value;
 
-    if (
-      currentNotifyState.date ===
-      notifyDate
-    ) {
-      const failed =
-        currentNotifyState.failed === true;
+  if (!prevState) {
+    const legacyNotifyKey = `${getLegacyStorageScope(ctx)}:notify:v1`;
 
-      const retryAfter =
-        Number(
-          currentNotifyState.retryAfter
-        ) || 0;
+    if (legacyNotifyKey !== NOTIFY_KEY) {
+      const legacyRead = readStorageJSONDetailed(ctx, legacyNotifyKey);
 
-      if (!failed || retryAfter > now) {
-        return;
+      if (!legacyRead.ok) {
+        return { sent: false, reason: "storage_error" };
+      }
+
+      if (legacyRead.value && legacyRead.value.date === todayIso) {
+        prevState = legacyRead.value;
+
+        if (
+          writeStorageJSON(ctx, NOTIFY_KEY, prevState) &&
+          typeof ctx.storage?.delete === "function"
+        ) {
+          try {
+            ctx.storage.delete(legacyNotifyKey);
+          } catch (_) {}
+        }
       }
     }
+  }
 
-    try {
-      ctx.notify({
-        title: "✨ 今日提醒",
-        body: notifyNames.join("、"),
-        sound: true
-      });
-    } catch (e) {
-      warnLog(
-        "[Countdown] notify failed:",
-        e
-      );
+  const sameDay = Boolean(prevState && prevState.date === todayIso);
+  let prevNotified = [];
 
-      writeNotifyState(
-        notifyKey,
-        {
-          date: notifyDate,
-          names: notifyNames,
-          time: Date.now(),
-          failed: true,
-          retryAfter:
-            Date.now() +
-            NOTIFY_FAILED_RETRY_INTERVAL_MS,
-          error: String(
-            e?.message ||
-              e ||
-              "notify failed"
-          ).slice(0, 120)
-        },
-        "[Countdown] failed to save notify failure state:"
-      );
+  if (sameDay) {
+    if (Array.isArray(prevState.notifiedNames)) {
+      prevNotified = prevState.notifiedNames;
+    } else if (prevState.failed !== true && Array.isArray(prevState.names)) {
+      prevNotified = prevState.names;
+    }
+  }
 
-      return;
+  const notifyRetryAt = Number(prevState?.retryAfter);
+
+  if (
+    sameDay &&
+    prevState.failed === true &&
+    Number.isFinite(notifyRetryAt) &&
+    notifyRetryAt > nowMs &&
+    notifyRetryAt <= nowMs + NOTIFY_FAILED_RETRY_INTERVAL_MS
+  ) {
+    return { sent: false, reason: "retry_backoff", retryAt: notifyRetryAt };
+  }
+
+  const todayCustomNameSet = new Set(
+    todayStartItems
+      .filter(item => item.sourceKind === "custom")
+      .map(item => normalizeHolidayMatchName(item.name))
+      .filter(Boolean)
+  );
+  const notifiedSet = new Set(prevNotified);
+  const notifiedTokenSet = new Set();
+
+  for (const name of prevNotified) {
+    if (!todayCustomNameSet.has(normalizeHolidayMatchName(name))) {
+      addHolidayNameTokens(notifiedTokenSet, name);
+    }
+  }
+
+  const pendingNames = [];
+  const pendingSet = new Set();
+
+  for (const item of todayStartItems) {
+    const name = item.name.trim();
+
+    if (!name || pendingSet.has(name) || notifiedSet.has(name)) {
+      continue;
     }
 
-    writeNotifyState(
-      notifyKey,
-      {
-        date: notifyDate,
-        names: notifyNames,
-        time: Date.now(),
-        failed: false
-      },
-      "[Countdown] failed to save notify success state:"
-    );
+    if (
+      item.sourceKind !== "custom" &&
+      holidayNameMatchesTokenSet(name, notifiedTokenSet)
+    ) {
+      continue;
+    }
+
+    pendingSet.add(name);
+    pendingNames.push(name);
+  }
+
+  if (pendingNames.length === 0) {
+    return { sent: false, reason: "already_notified" };
+  }
+
+  const mergedNotified = Array.from(new Set([...prevNotified, ...pendingNames]));
+  const claimed = writeStorageJSON(ctx, NOTIFY_KEY, {
+    date: todayIso,
+    names: todayStartNames,
+    notifiedNames: mergedNotified,
+    time: nowMs,
+    failed: false
+  });
+
+  if (!claimed) {
+    warnLog("[Countdown] failed to persist notify claim before post");
+    return { sent: false, reason: "storage_error" };
+  }
+
+  try {
+    ctx.notify({
+      title: "✨ 今日提醒",
+      body: pendingNames.join("、"),
+      sound: true
+    });
+    return { sent: true, names: pendingNames };
   } catch (e) {
-    warnLog(
-      "[Countdown] notify process failed:",
-      e
-    );
+    const retryAt = nowMs + NOTIFY_FAILED_RETRY_INTERVAL_MS;
+
+    writeStorageJSON(ctx, NOTIFY_KEY, {
+      date: todayIso,
+      names: todayStartNames,
+      notifiedNames: prevNotified,
+      time: nowMs,
+      failed: true,
+      retryAfter: retryAt,
+      error: truncateByCodePoint(e?.message || String(e), 120)
+    });
+    warnLog("[Countdown] notify failed:", e);
+    return { sent: false, reason: "error", retryAt };
   }
 }
 
@@ -3635,14 +4417,9 @@ function buildPinnedStickyText(
 
   const parts = validPinnedData
     .slice(0, safeLimit)
-    .map(
-      p => `${p.name} ${p.diff}天`
-    );
+    .map(p => formatPeriodStr(displayName(p.name), p.diff, p.duration));
 
-  if (
-    validPinnedData.length >
-    safeLimit
-  ) {
+  if (validPinnedData.length > safeLimit) {
     parts.push("…");
   }
 
@@ -3700,200 +4477,166 @@ function getSupportedFamilyResult(
   return null;
 }
 
-async function renderCountdownWidget(
-  ctx = {}
-) {
-  const dateCtx =
-    getBeijingDateContext();
+async function runCountdown(ctx = {}) {
+  const isCron =
+    typeof ctx.cron === "string" && ctx.cron.trim().length > 0;
+  const dateCtx = getBeijingDateContext();
 
-  const withRefresh = widget => ({
+  const withRefresh = (widget, refreshIso = dateCtx.nextRefreshIso) => ({
     ...widget,
-    refreshAfter:
-      dateCtx.nextRefreshIso
+    refreshAfter: refreshIso
   });
 
-  const unsupportedWidget =
-    getSupportedFamilyResult(
-      ctx,
-      withRefresh
-    );
+  if (!isCron) {
+    const unsupportedWidget = getSupportedFamilyResult(ctx, withRefresh);
 
-  if (unsupportedWidget) {
-    return unsupportedWidget;
+    if (unsupportedWidget) {
+      return unsupportedWidget;
+    }
   }
 
   const env = ctx.env ?? {};
-  const normalizedEnv =
-    buildNormalizedEnv(env);
+  const normalizedEnv = buildNormalizedEnv(env);
+  const officialHolidayStorageKey = OFFICIAL_HOLIDAY_KEY;
 
-  const scriptName = String(
-    ctx.script?.name || "countdown"
+  const dataEnvStorageFingerprint = buildEnvFingerprintFromNormalized(
+    normalizedEnv,
+    DATA_ENV_KEYS
   );
 
-  const storageScope =
-    `countdown:${hashString(scriptName)}`;
+  const enableAutoTheme = getBoolFromNormalizedEnv(
+    normalizedEnv,
+    "ENABLE_AUTO_THEME",
+    true
+  );
 
-  const officialHolidayStorageKey =
-    `${storageScope}:official_holidays:` +
-    `v${OFFICIAL_HOLIDAY_STORAGE_VERSION}`;
-
-  const dataEnvStorageFingerprint =
-    buildEnvFingerprintFromNormalized(
-      normalizedEnv,
-      DATA_ENV_KEYS
-    );
-
-  const enableAutoTheme =
-    getBoolFromNormalizedEnv(
-      normalizedEnv,
-      "ENABLE_AUTO_THEME",
-      true
-    );
+  const enableNotify = getBoolFromNormalizedEnv(
+    normalizedEnv,
+    "ENABLE_NOTIFY",
+    true
+  );
 
   const {
     year: Y,
     weekday: currentDay,
+    nowMs,
     todayMs,
     todayIso,
     todayStr
   } = dateCtx;
 
   const BASE_CACHE_KEY =
-    `${storageScope}:daily:` +
-    `v${DAILY_CACHE_SCHEMA_VERSION}`;
+    `${SHARED_STORAGE_SCOPE}:daily:${DAILY_CACHE_VERSION_TEXT}`;
 
-  const NOTIFY_KEY =
-    `${storageScope}:notify:v1`;
-
-  let baseDailyCacheRecordLoaded =
-    false;
-
+  let baseDailyCacheRecordLoaded = false;
   let baseDailyCacheRecord = null;
 
-  const readBaseDailyCacheRecord =
-    () => {
-      if (
-        baseDailyCacheRecordLoaded
-      ) {
-        return baseDailyCacheRecord;
-      }
-
-      baseDailyCacheRecordLoaded =
-        true;
-
-      if (!ctx.storage) {
-        baseDailyCacheRecord = null;
-        return null;
-      }
-
-      try {
-        baseDailyCacheRecord =
-          ctx.storage.getJSON(
-            BASE_CACHE_KEY
-          );
-      } catch (e) {
-        warnLog(
-          "[Countdown] failed to read base daily cache:",
-          e
-        );
-
-        baseDailyCacheRecord = null;
-      }
-
+  const readBaseDailyCacheRecord = () => {
+    if (baseDailyCacheRecordLoaded) {
       return baseDailyCacheRecord;
-    };
+    }
 
-  const readBaseDailyCache =
-    currentEnvFingerprint => {
-      const stored =
-        readBaseDailyCacheRecord();
+    baseDailyCacheRecordLoaded = true;
+    baseDailyCacheRecord = readStorageJSON(ctx, BASE_CACHE_KEY);
+    return baseDailyCacheRecord;
+  };
 
-      const payload = stored?.payload;
+  const readBaseDailyCache = currentEnvFingerprint => {
+    const stored = readBaseDailyCacheRecord();
+    const payload = stored?.payload;
 
-      if (
-        stored &&
-        stored.version ===
-          DAILY_CACHE_VERSION_TEXT &&
-        stored.date === todayStr &&
-        stored.envFingerprint ===
-          currentEnvFingerprint &&
-        isValidBaseDailyPayload(payload)
-      ) {
-        return payload;
-      }
-
-      return null;
-    };
-
-  const writeBaseDailyCache = (
-    envFingerprint,
-    payload
-  ) => {
     if (
-      !ctx.storage ||
-      !isValidBaseDailyPayload(payload)
+      stored &&
+      stored.version === DAILY_CACHE_VERSION_TEXT &&
+      stored.date === todayStr &&
+      stored.envFingerprint === currentEnvFingerprint &&
+      isValidBaseDailyPayload(payload)
     ) {
+      return payload;
+    }
+
+    return null;
+  };
+
+  const writeBaseDailyCache = (envFingerprint, payload) => {
+    if (!ctx.storage || !isValidBaseDailyPayload(payload)) {
       return;
     }
 
     const nextRecord = {
-      version:
-        DAILY_CACHE_VERSION_TEXT,
+      version: DAILY_CACHE_VERSION_TEXT,
       date: todayStr,
       envFingerprint,
       payload
     };
 
-    try {
-      ctx.storage.setJSON(
-        BASE_CACHE_KEY,
-        nextRecord
-      );
-
-      baseDailyCacheRecordLoaded =
-        true;
-
-      baseDailyCacheRecord =
-        nextRecord;
-    } catch (e) {
-      warnLog(
-        "[Countdown] failed to save base daily cache:",
-        e
-      );
+    if (writeStorageJSON(ctx, BASE_CACHE_KEY, nextRecord)) {
+      baseDailyCacheRecordLoaded = true;
+      baseDailyCacheRecord = nextRecord;
     }
   };
 
-  const {
-    officialHolidayCache,
-    envFingerprint,
-    cachedBaseData
-  } =
-    await prepareOfficialHolidayCacheForWidget(
-      {
-        ctx,
-        currentYear: Y,
-        todayIso,
-        dataEnvFingerprint:
-          dataEnvStorageFingerprint,
-        officialHolidayStorageKey,
-        readBaseDailyCache
-      }
-    );
+  const cronLeaseOwner =
+    isCron && enableNotify ? acquireNotifyCronLease(ctx, nowMs) : null;
 
-  let baseData = cachedBaseData;
+  let officialHolidayCache;
+  let baseData;
+  let notifyRes;
 
-  if (!baseData) {
-    baseData = buildCountdownData({
-      normalizedEnv,
+  try {
+    let envFingerprint;
+    let cachedBaseData;
+
+    ({
       officialHolidayCache,
-      year: Y,
-      todayMs
-    });
-
-    writeBaseDailyCache(
       envFingerprint,
-      baseData
+      cachedBaseData
+    } = await prepareOfficialHolidayCacheForWidget({
+      ctx,
+      currentYear: Y,
+      todayIso,
+      dataEnvFingerprint: dataEnvStorageFingerprint,
+      officialHolidayStorageKey,
+      readBaseDailyCache,
+      isCron
+    }));
+
+    baseData = cachedBaseData;
+
+    if (!baseData) {
+      baseData = buildCountdownData({
+        normalizedEnv,
+        officialHolidayCache,
+        year: Y,
+        todayMs
+      });
+
+      writeBaseDailyCache(envFingerprint, baseData);
+    }
+
+    notifyRes = notifyTodayIfNeeded(
+      ctx,
+      enableNotify,
+      dateCtx,
+      baseData.todayItems,
+      isCron
     );
+  } finally {
+    if (cronLeaseOwner) {
+      releaseNotifyCronLease(ctx, cronLeaseOwner);
+    }
+  }
+
+  if (isCron) {
+    const todayLog = baseData.todayNoticeText || "none";
+    const notifyLog = notifyRes.sent
+      ? notifyRes.names.join("、")
+      : notifyRes.reason;
+
+    console.log(
+      `[Countdown] cron done (${todayIso}), today=${todayLog}, notify=${notifyLog}`
+    );
+    return;
   }
 
   const {
@@ -3903,57 +4646,51 @@ async function renderCountdownWidget(
     todayItems
   } = baseData;
 
-  const layoutConfig = LAYOUT_CONFIG;
-
-  const displayCache =
-    buildDisplayCache(
-      result,
-      layoutConfig.maxW
+  const hasTodayFirstDay =
+    Array.isArray(todayItems) &&
+    todayItems.some(
+      item =>
+        item &&
+        Number(item.diff) === 0 &&
+        typeof item.name === "string" &&
+        item.name.trim()
     );
 
-  const stickyText =
-    buildPinnedStickyText(pinnedData);
+  let refreshIso = dateCtx.nextRefreshIso;
+  const nextDayRefreshMs = Date.parse(dateCtx.nextRefreshIso);
+  const notifyRetryMs = Number(notifyRes?.retryAt);
 
-  notifyTodayIfNeeded(
-    ctx,
-    NOTIFY_KEY,
-    todayIso,
-    todayItems
-  );
+  if (
+    enableNotify &&
+    hasTodayFirstDay &&
+    Number.isFinite(notifyRetryMs) &&
+    notifyRetryMs > Date.now() &&
+    notifyRetryMs < nextDayRefreshMs
+  ) {
+    refreshIso = new Date(notifyRetryMs).toISOString();
+  }
 
-  const officialTodayInfo =
-    enableAutoTheme
-      ? getOfficialDayInfo(
-          officialHolidayCache,
-          todayIso
-        )
-      : null;
+  const layoutConfig = LAYOUT_CONFIG;
+  const displayCache = buildDisplayCache(result, layoutConfig.maxW);
+  const stickyText = buildPinnedStickyText(pinnedData);
 
-  const isOfficialOffDay =
-    officialTodayInfo?.isOffDay === true;
+  const officialTodayInfo = enableAutoTheme
+    ? getOfficialDayInfo(officialHolidayCache, todayIso)
+    : null;
 
-  const isOfficialAdjustedWorkday =
-    officialTodayInfo?.isOffDay === false;
+  const isOfficialOffDay = officialTodayInfo?.isOffDay === true;
+  const isOfficialAdjustedWorkday = officialTodayInfo?.isOffDay === false;
 
   const themeKey =
     enableAutoTheme &&
     (isOfficialOffDay ||
-      (!isOfficialAdjustedWorkday &&
-        (currentDay === 0 ||
-          currentDay === 6)))
+      (!isOfficialAdjustedWorkday && (currentDay === 0 || currentDay === 6)))
       ? "weekend"
       : "workday";
 
-  const backgroundGradient =
-    getBackgroundGradient(themeKey);
-
-  const gridRows = buildGridRows(
-    displayCache,
-    layoutConfig
-  );
-
+  const backgroundGradient = getBackgroundGradient(themeKey);
+  const gridRows = buildGridRows(displayCache, layoutConfig);
   const rightHeaderElements = [];
-
   const topTextOpts = {
     maxLines: 1,
     minScale: 0.75
@@ -3961,11 +4698,7 @@ async function renderCountdownWidget(
 
   if (todayNoticeText) {
     rightHeaderElements.push(
-      mkIcon(
-        "sparkles",
-        C.purple,
-        layoutConfig.topFz
-      ),
+      mkIcon("sparkles", C.purple, layoutConfig.topFz),
       mkText(
         todayNoticeText,
         layoutConfig.topFz,
@@ -3976,20 +4709,9 @@ async function renderCountdownWidget(
     );
   } else {
     rightHeaderElements.push(
-      mkIcon(
-        "tortoise",
-        C.blue2,
-        Math.round(
-          layoutConfig.topFz * 1.5
-        )
-      ),
+      mkIcon("tortoise", C.blue2, Math.round(layoutConfig.topFz * 1.5)),
       mkText(
-        RANDOM_NOTICES[
-          Math.floor(
-            Math.random() *
-              RANDOM_NOTICES.length
-          )
-        ],
+        RANDOM_NOTICES[Math.floor(Math.random() * RANDOM_NOTICES.length)],
         layoutConfig.topFz,
         "medium",
         C.green,
@@ -4000,129 +4722,102 @@ async function renderCountdownWidget(
 
   if (stickyText) {
     rightHeaderElements.push(
-      mkText(
-        " ｜ ",
-        layoutConfig.topFz,
-        "bold",
-        C.red,
-        { maxLines: 1 }
-      ),
-      mkText(
-        stickyText,
-        layoutConfig.topFz,
-        "bold",
-        C.red,
-        topTextOpts
-      )
+      mkText(" ｜ ", layoutConfig.topFz, "bold", C.red, { maxLines: 1 }),
+      mkText(stickyText, layoutConfig.topFz, "bold", C.red, topTextOpts)
     );
   }
 
-  return withRefresh({
-    type: "widget",
-    padding: 12,
-    backgroundGradient,
-    children: [
-      mkRow(
-        [
-          mkIcon(
-            "hourglass.circle.fill",
-            C.main,
-            layoutConfig.titleIcz
-          ),
-          mkText(
-            "时光倒数",
-            layoutConfig.titleFz,
-            "heavy",
-            C.main
-          ),
-          mkSpacer(),
-          mkRow(
-            rightHeaderElements,
-            4
-          )
-        ],
-        6
-      ),
-
-      mkSpacer(
-        gridRows.length <= 4
-          ? 12
-          : 10
-      ),
-
-      ...(gridRows.length > 0
-        ? [
-            {
-              type: "stack",
-              direction: "column",
-              alignItems: "start",
-              gap:
-                gridRows.length <= 4
-                  ? 11
-                  : 8,
-              children: gridRows
-            }
-          ]
-        : [
-            mkText(
-              "近期暂无倒计时",
-              layoutConfig.fz,
-              "medium",
-              C.muted
-            )
-          ]),
-
-      mkSpacer()
-    ]
-  });
-}
-
-export default async function (ctx = {}) {
-  try {
-    return await renderCountdownWidget(
-      ctx || {}
-    );
-  } catch (e) {
-    warnLog(
-      "[Countdown] widget render failed:",
-      e
-    );
-
-    const dateCtx =
-      getBeijingDateContext();
-
-    return {
+  return withRefresh(
+    {
       type: "widget",
       padding: 12,
-      refreshAfter:
-        dateCtx.nextRefreshIso,
-      backgroundGradient:
-        getBackgroundGradient("workday"),
+      backgroundGradient,
       children: [
         mkRow(
           [
             mkIcon(
-              "exclamationmark.triangle.fill",
-              C.red,
-              16
+              "hourglass.circle.fill",
+              C.main,
+              layoutConfig.titleIcz
             ),
             mkText(
-              "时光倒数加载失败",
-              14,
+              "时光倒数",
+              layoutConfig.titleFz,
               "heavy",
               C.main
-            )
+            ),
+            mkSpacer(),
+            mkRow(rightHeaderElements, 4)
+          ],
+          6
+        ),
+
+        mkSpacer(gridRows.length <= 4 ? 12 : 10),
+
+        ...(gridRows.length > 0
+          ? [
+              {
+                type: "stack",
+                direction: "column",
+                alignItems: "start",
+                gap: gridRows.length <= 4 ? 11 : 8,
+                children: gridRows
+              }
+            ]
+          : [
+              mkText(
+                "近期暂无倒计时",
+                layoutConfig.fz,
+                "medium",
+                C.muted
+              )
+            ]),
+
+        mkSpacer()
+      ]
+    },
+    refreshIso
+  );
+}
+
+export default async function (ctx = {}) {
+  const safeCtx = ctx || {};
+  const isCron =
+    typeof safeCtx.cron === "string" && safeCtx.cron.trim().length > 0;
+
+  try {
+    return await runCountdown(safeCtx);
+  } catch (e) {
+    warnLog(
+      isCron
+        ? "[Countdown] cron failed:"
+        : "[Countdown] widget render failed:",
+      e
+    );
+
+    if (isCron) {
+      return;
+    }
+
+    const dateCtx = getBeijingDateContext();
+
+    return {
+      type: "widget",
+      padding: 12,
+      refreshAfter: dateCtx.nextRefreshIso,
+      backgroundGradient: getBackgroundGradient("workday"),
+      children: [
+        mkRow(
+          [
+            mkIcon("exclamationmark.triangle.fill", C.red, 16),
+            mkText("时光倒数加载失败", 14, "heavy", C.main)
           ],
           6
         ),
         mkSpacer(8),
-        mkText(
-          "请稍后刷新或检查脚本配置",
-          12,
-          "medium",
-          C.sub,
-          { maxLines: 2 }
-        )
+        mkText("请稍后刷新或检查脚本配置", 12, "medium", C.sub, {
+          maxLines: 2
+        })
       ]
     };
   }
