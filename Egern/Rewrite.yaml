@@ -4,23 +4,18 @@ author: unknowntokyo
 icon: https://raw.githubusercontent.com/unknowntokyo/surge-list/master/X/Safari.png
 
 url_rewrites:
-# > Google 搜索
-- match: '^https?://(?:www\.)?google\.cn(/search(?:[/?#].*)?)$'
-  location: https://www.google.co.jp$1
-  status_code: 307
-
 # > Google 地图
 - match: '^https?://(?:ditu|maps)\.google\.cn((?:[/?#].*)?)$'
   location: https://maps.google.com$1
   status_code: 307
 
-# > Google 通用跳转
+# > Google 搜索与通用跳转
 - match: '^https?://(?:www\.)?(?:g|google)\.cn((?:[/?#].*)?)$'
   location: https://www.google.co.jp$1
   status_code: 307
 
 # > bd xxx (百度)
-- match: '^https://duckduckgo\.com/\?(?:[^&]*&)*q=bd(?:\+|%20)([^&]+)(?:&.*)?$'
+- match: '^https://duckduckgo\.com/\?(?:[^&]*&)*q=bd(?:\+|%20)+([^&]+)(?:&.*)?$'
   location: https://www.baidu.com/s?wd=$1
   status_code: 307
 
@@ -30,13 +25,13 @@ url_rewrites:
   status_code: 307
 
 # > git xxx (GitHub)
-- match: '^https://duckduckgo\.com/\?(?:[^&]*&)*q=git(?:\+|%20)([^&]+)(?:&.*)?$'
+- match: '^https://duckduckgo\.com/\?(?:[^&]*&)*q=git(?:\+|%20)+([^&]+)(?:&.*)?$'
   location: https://github.com/search?q=$1
   status_code: 307
 
 # > wk xxx (Wikipedia 中文)
-- match: '^https://duckduckgo\.com/\?(?:[^&]*&)*q=wk(?:\+|%20)([^&]+)(?:&.*)?$'
-  location: https://zh.wikipedia.org/wiki/$1
+- match: '^https://duckduckgo\.com/\?(?:[^&]*&)*q=wk(?:\+|%20)+([^&]+)(?:&.*)?$'
+  location: https://zh.wikipedia.org/w/index.php?search=$1
   status_code: 307
 
 # > uus (App Store 临时切换至美区)
@@ -50,9 +45,9 @@ url_rewrites:
   status_code: 307
 
 header_rewrites:
-# > 百度网页端替换为简单搜索 UA（仅针对网页常用子域，避开网盘/地图/登录与原生 App 接口）
+# > 百度网页端替换为简单搜索 UA
 - replace:
-    match: '^https?://(?:www|m|wap|baijiahao|mbd|zhidao|baike|tieba|jingyan|wenku|xueshu|news|image|v|haokan|fanyi)\.baidu\.com(?:[/:?#]|$)'
+    match: '^https?://(?:www|m|wap|baijiahao|mbd|zhidao|baike|wapbaike|tieba|wapp|jingyan|wenku|wk|wapwenku|xueshu|hanyu|jiankang|muzhi|top|news|image|v|haokan|fanyi)\.baidu\.com(?:[/:?#]|$)'
     name: User-Agent
     value: "Mozilla/5.0 (iPhone; CPU iPhone OS 16_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 SearchCraft/3.10.0 (Baidu; P2 16.6)"
     type: request
@@ -67,10 +62,18 @@ mitm:
     - mbd.baidu.com
     - zhidao.baidu.com
     - baike.baidu.com
+    - wapbaike.baidu.com
     - tieba.baidu.com
+    - wapp.baidu.com
     - jingyan.baidu.com
     - wenku.baidu.com
+    - wk.baidu.com
+    - wapwenku.baidu.com
     - xueshu.baidu.com
+    - hanyu.baidu.com
+    - jiankang.baidu.com
+    - muzhi.baidu.com
+    - top.baidu.com
     - news.baidu.com
     - image.baidu.com
     - v.baidu.com
