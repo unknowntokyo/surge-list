@@ -20,6 +20,8 @@ DOMAIN,geminiweb-pa.clients6.google.com
 DOMAIN,jetski-webchannel.googleapis.com
 DOMAIN,notebooklm-pa.googleapis.com
 DOMAIN,notebooklm.googleapis.com
+DOMAIN,oauth2.googleapis.com
+DOMAIN,oauthaccountmanager.googleapis.com
 DOMAIN,one.google.com
 DOMAIN,pkgs.tailscale.com
 DOMAIN,play.googleapis.com
