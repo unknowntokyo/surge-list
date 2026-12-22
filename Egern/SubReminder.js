@@ -50,7 +50,7 @@ const BRANDS = [
   [/网易云/i, "#C20C0C"],
   [/优酷/i, "#1EBCFF"],
   [/京东/i, "#E1251B"],
-  [/淘宝|88vip|天猫|Ali/i, "#FF5000"]
+  [/淘宝|88vip|天猫|Ali/i, "#FF6A00"]
 ];
 const FALLBACK_COLORS = ["#FF9500", "#34C759", "#30B0C7", "#AF52DE", "#FF2D55", "#5856D6"];
 
