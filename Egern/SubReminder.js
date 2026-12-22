@@ -34,7 +34,7 @@ const BRANDS = [
   [/midjourney/i, "#E4572E"],
   [/deepseek/i, "#4D6BFE"],
   [/kimi|moonshot/i, "#1A73E8"],
-  [/^poe\b/i, "#7B61FF"],
+  [/surge/i, "#7448E6"],
   [/netflix/i, "#E50914"],
   [/spotify/i, "#1DB954"],
   [/youtube/i, "#FF0000"],
