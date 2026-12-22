@@ -38,6 +38,7 @@ const cityMap = Object.assign(Object.create(null), {
 
   // 新加坡
   'singapore': '新加坡',
+  'central singapore': '新加坡',
   'loyang': '罗央',
 
   // 日本
@@ -148,13 +149,19 @@ const cityMap = Object.assign(Object.create(null), {
   'dusseldorf': '杜塞尔多夫',
   'falkenstein': '法尔肯施泰因',
   'frankfurt': '法兰克福',
+  'frankfurt am main': '法兰克福',
+  'frankfurt main': '法兰克福',
   'hamburg': '汉堡',
   'munich': '慕尼黑',
+  'munchen': '慕尼黑',
   'nuremberg': '纽伦堡',
+  'nurnberg': '纽伦堡',
   'stuttgart': '斯图加特',
 
   // 英国
   'canary wharf': '金丝雀码头',
+  'city of london': '伦敦',
+  'greater london': '伦敦',
   'london': '伦敦',
   'manchester': '曼彻斯特',
   'reading': '雷丁',
@@ -228,7 +235,7 @@ function normalizeCityKey(text) {
     .toLowerCase()
     .normalize('NFD')
     .replace(/[\u0300-\u036f.,]/g, '')
-    .replace(/[-_\s]+/g, ' ');
+    .replace(/[-_/\s]+/g, ' ');
 }
 
 function translateCity(text) {
