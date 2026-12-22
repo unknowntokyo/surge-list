@@ -60,6 +60,7 @@ const CARD_BG_COLOR = {
 const REFRESH_INTERVAL_MS = 60 * 60 * 1000;
 const NETWORK_COOLDOWN_MS = 30 * 60 * 1000;
 const MAX_STALE_MS = 10 * 24 * 60 * 60 * 1000;
+const MAX_CLOCK_ROLLBACK_MS = 5 * 60 * 1000;
 
 const SCRIPT_SOFT_TIMEOUT_MS = 8000;
 const REQUEST_TIMEOUT_MS = 2000;
@@ -74,8 +75,8 @@ const MAX_FATAL_ERROR_TEXT_LENGTH = 120;
 
 const UNITS = ["B", "KB", "MB", "GB", "TB", "PB"];
 
-const REGEX_USERINFO =
-  /([-\w]+)\s*=\s*([\d.eE+-]+)/g;
+const STRICT_USERINFO_NUMBER_RE =
+  /^(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?$/i;
 
 const USERINFO_KEYS = new Set([
   "upload",
@@ -127,14 +128,6 @@ async function main(ctx) {
   const env = ctx.env || {};
   const slots = buildSlots(env);
 
-  const cacheBucketMemo = new Map();
-
-  const cacheIndexReady = syncCacheIndex(
-    ctx,
-    slots,
-    cacheBucketMemo
-  );
-
   if (!slots.length) {
     return buildStatusWidget({
       icon: "sf-symbol:wifi.slash",
@@ -145,12 +138,21 @@ async function main(ctx) {
     });
   }
 
+  const now = new Date();
+  const nowTime = now.getTime();
+  const cacheBucketMemo = new Map();
+
+  const cacheIndexReady = syncCacheIndex(
+    ctx,
+    slots,
+    nowTime,
+    cacheBucketMemo
+  );
+
   const widgetFamily = String(
     ctx.widgetFamily || "systemMedium"
   );
 
-  const now = new Date();
-  const nowTime = now.getTime();
   const deadlineTime =
     nowTime + SCRIPT_SOFT_TIMEOUT_MS;
 
@@ -320,13 +322,36 @@ async function main(ctx) {
     ":" +
     String(now.getMinutes()).padStart(2, "0");
 
+  const hasResetDay = slotStates.some(
+    (state) => state.slot.resetDay != null
+  );
+  let nextRefreshTime =
+    nowTime + REFRESH_INTERVAL_MS;
+
+  if (hasResetDay) {
+    const nextDayTime = new Date(
+      now.getFullYear(),
+      now.getMonth(),
+      now.getDate() + 1,
+      0,
+      1
+    ).getTime();
+
+    if (
+      nextDayTime > nowTime &&
+      nextDayTime < nextRefreshTime
+    ) {
+      nextRefreshTime = nextDayTime;
+    }
+  }
+
   return {
     type: "widget",
     backgroundColor: WIDGET_BG_COLOR,
     padding: layout.widgetPadding,
     gap: layout.widgetGap,
     refreshAfter: new Date(
-      nowTime + REFRESH_INTERVAL_MS
+      nextRefreshTime
     ).toISOString(),
     children: [
       {
@@ -545,20 +570,24 @@ function buildSlotState(
     ? getRemainingDays(slot.resetDay, now)
     : null;
 
+  const cacheMemoKey =
+    `${slot.url}\0${slot.resetDay ?? ""}`;
   let cache =
-    slotCacheMemo.get(slot.url);
+    slotCacheMemo.get(cacheMemoKey);
 
   if (!cache) {
     cache = readCache(
       ctx,
       slot.cacheKey,
       slot.cacheId,
+      now,
       nowTime,
+      slot.resetDay,
       cacheBucketMemo
     );
 
     slotCacheMemo.set(
-      slot.url,
+      cacheMemoKey,
       cache
     );
   }
@@ -575,6 +604,7 @@ function buildSlotState(
 function syncCacheIndex(
   ctx,
   slots,
+  nowTime,
   cacheBucketMemo
 ) {
   const currentEntries =
@@ -587,85 +617,67 @@ function syncCacheIndex(
     return false;
   }
 
+  const currentMap = new Map(
+    currentEntries.map((entry) => [
+      entry.key,
+      new Set(entry.ids),
+    ])
+  );
+
+  const mergedMap = new Map();
+
+  for (const [key, ids] of currentMap) {
+    mergedMap.set(key, new Set(ids));
+  }
+
+  let cleanupSucceeded = true;
+
+  // 多小组件共用存储时不跨实例互删，仅清理超过 10 天有效期的旧缓存桶。
+  for (const entry of previousState.entries) {
+    const activeIds = currentMap.get(entry.key);
+    const keepIds = pruneExpiredCacheBucket(
+      ctx,
+      entry.key,
+      activeIds,
+      nowTime,
+      cacheBucketMemo
+    );
+
+    if (keepIds === null) {
+      cleanupSucceeded = false;
+      const merged =
+        mergedMap.get(entry.key) || new Set();
+      for (const id of entry.ids) merged.add(id);
+      mergedMap.set(entry.key, merged);
+      continue;
+    }
+
+    if (keepIds.length) {
+      const merged =
+        mergedMap.get(entry.key) || new Set();
+      for (const id of keepIds) merged.add(id);
+      mergedMap.set(entry.key, merged);
+    }
+  }
+
+  const nextEntries =
+    cacheIndexEntriesFromMap(mergedMap);
+
   if (
     previousState.valid &&
     cacheIndexEntriesEqual(
       previousState.entries,
-      currentEntries
+      nextEntries
     )
   ) {
-    return true;
-  }
-
-  const previousMap = new Map(
-    previousState.entries.map(
-      (entry) => [
-        entry.key,
-        entry.ids,
-      ]
-    )
-  );
-
-  const currentMap = new Map(
-    currentEntries.map(
-      (entry) => [
-        entry.key,
-        entry.ids,
-      ]
-    )
-  );
-
-  let cleanupSucceeded = true;
-
-  for (
-    const entry of previousState.entries
-  ) {
-    if (currentMap.has(entry.key)) {
-      continue;
-    }
-
-    if (
-      !deleteCacheBucket(
-        ctx,
-        entry.key,
-        cacheBucketMemo
-      )
-    ) {
-      cleanupSucceeded = false;
-    }
-  }
-
-  for (const entry of currentEntries) {
-    const previousIds =
-      previousMap.get(entry.key);
-
-    if (
-      previousIds &&
-      stringArraysEqual(
-        previousIds,
-        entry.ids
-      )
-    ) {
-      continue;
-    }
-
-    if (
-      !pruneCacheBucket(
-        ctx,
-        entry.key,
-        new Set(entry.ids),
-        cacheBucketMemo
-      )
-    ) {
-      cleanupSucceeded = false;
-    }
+    return cleanupSucceeded;
   }
 
   if (!cleanupSucceeded) {
     return false;
   }
 
-  if (!currentEntries.length) {
+  if (!nextEntries.length) {
     return safeDeleteCache(
       ctx,
       CACHE_INDEX_KEY
@@ -677,7 +689,7 @@ function syncCacheIndex(
       CACHE_INDEX_KEY,
       {
         version: CACHE_VERSION,
-        entries: currentEntries,
+        entries: nextEntries,
       }
     );
 
@@ -793,6 +805,8 @@ function normalizeCacheIndexEntries(
     if (
       !entry ||
       typeof entry.key !== "string" ||
+      !entry.key.startsWith(`${CACHE_PREFIX}_`) ||
+      entry.key === CACHE_INDEX_KEY ||
       !Array.isArray(entry.ids)
     ) {
       return null;
@@ -941,10 +955,11 @@ function deleteCacheBucket(
   return deleted;
 }
 
-function pruneCacheBucket(
+function pruneExpiredCacheBucket(
   ctx,
   cacheKey,
-  validIds,
+  activeIds,
+  nowTime,
   cacheBucketMemo
 ) {
   const cached = readCacheBucket(
@@ -954,13 +969,13 @@ function pruneCacheBucket(
   );
 
   if (!cached.ok) {
-    return false;
+    return null;
   }
 
   const bucket = cached.bucket;
 
   if (!bucket) {
-    return true;
+    return [];
   }
 
   if (!isValidCacheBucket(bucket)) {
@@ -968,14 +983,32 @@ function pruneCacheBucket(
       ctx,
       cacheKey,
       cacheBucketMemo
-    );
+    )
+      ? []
+      : null;
   }
 
   const entries = bucket.entries.filter(
-    (entry) =>
-      entry &&
-      typeof entry.id === "string" &&
-      validIds.has(entry.id)
+    (entry) => {
+      if (
+        !entry ||
+        typeof entry.id !== "string" ||
+        !isValidCachedSubData(entry.data)
+      ) {
+        return false;
+      }
+
+      const cacheTime = Number(entry.time);
+      if (!Number.isFinite(cacheTime)) {
+        return false;
+      }
+
+      const age = nowTime - cacheTime;
+      return (
+        age >= -MAX_CLOCK_ROLLBACK_MS &&
+        age < MAX_STALE_MS
+      );
+    }
   );
 
   if (!entries.length) {
@@ -983,37 +1016,45 @@ function pruneCacheBucket(
       ctx,
       cacheKey,
       cacheBucketMemo
-    );
+    )
+      ? []
+      : null;
   }
 
   if (
-    entries.length ===
-    bucket.entries.length
+    entries.length !== bucket.entries.length
   ) {
-    return true;
+    const nextBucket = {
+      version: CACHE_VERSION,
+      entries,
+    };
+
+    try {
+      ctx.storage.setJSON(
+        cacheKey,
+        nextBucket
+      );
+
+      setCacheBucketMemo(
+        cacheBucketMemo,
+        cacheKey,
+        nextBucket
+      );
+    } catch (e) {
+      return null;
+    }
   }
 
-  const nextBucket = {
-    version: CACHE_VERSION,
-    entries,
-  };
-
-  try {
-    ctx.storage.setJSON(
-      cacheKey,
-      nextBucket
-    );
-
-    setCacheBucketMemo(
-      cacheBucketMemo,
-      cacheKey,
-      nextBucket
-    );
-
-    return true;
-  } catch (e) {
-    return false;
+  const keepIds = entries.map((e) => e.id);
+  if (activeIds) {
+    for (const id of activeIds) {
+      if (!keepIds.includes(id)) {
+        keepIds.push(id);
+      }
+    }
   }
+
+  return keepIds;
 }
 
 async function fetchRemoteForGroup(
@@ -1045,11 +1086,67 @@ async function fetchRemoteForGroup(
   }
 }
 
+function isValidCachedSubData(data) {
+  return (
+    Boolean(data) &&
+    typeof data === "object" &&
+    !Array.isArray(data) &&
+    Number.isFinite(data.totalBytes) &&
+    data.totalBytes > 0 &&
+    Number.isFinite(data.used) &&
+    data.used >= 0
+  );
+}
+
+function hasCrossedResetDay(
+  cacheTime,
+  now,
+  resetDay
+) {
+  if (resetDay == null) {
+    return false;
+  }
+
+  const year = now.getFullYear();
+  const month = now.getMonth();
+  const safeDayThisMonth = Math.min(
+    resetDay,
+    getMonthDays(year, month)
+  );
+  const thisMonthResetMs = new Date(
+    year,
+    month,
+    safeDayThisMonth
+  ).getTime();
+
+  let latestResetMs = thisMonthResetMs;
+
+  if (now.getTime() < thisMonthResetMs) {
+    const prevMonth =
+      month === 0 ? 11 : month - 1;
+    const prevYear =
+      month === 0 ? year - 1 : year;
+    const safeDayPrevMonth = Math.min(
+      resetDay,
+      getMonthDays(prevYear, prevMonth)
+    );
+    latestResetMs = new Date(
+      prevYear,
+      prevMonth,
+      safeDayPrevMonth
+    ).getTime();
+  }
+
+  return cacheTime < latestResetMs;
+}
+
 function readCache(
   ctx,
   cacheKey,
   cacheId,
+  now,
   nowTime,
+  resetDay,
   cacheBucketMemo
 ) {
   const cached = readCacheBucket(
@@ -1108,7 +1205,7 @@ function readCache(
     );
 
   if (
-    !data ||
+    !isValidCachedSubData(data) ||
     !Number.isFinite(cacheTime)
   ) {
     removeCacheEntry(
@@ -1129,13 +1226,19 @@ function readCache(
 
   const cachedData = {
     ...data,
+    percent: (data.used / data.totalBytes) * 100,
     cacheTime,
     strategyIndex,
   };
 
   if (
     age >= 0 &&
-    age < NETWORK_COOLDOWN_MS
+    age < NETWORK_COOLDOWN_MS &&
+    !hasCrossedResetDay(
+      cacheTime,
+      now,
+      resetDay
+    )
   ) {
     return {
       fresh: cachedData,
@@ -1144,7 +1247,7 @@ function readCache(
   }
 
   if (
-    age >= 0 &&
+    age >= -MAX_CLOCK_ROLLBACK_MS &&
     age < MAX_STALE_MS
   ) {
     return {
@@ -1358,8 +1461,14 @@ async function fetchRemoteInfo(
         userInfoHeader
       );
 
+      const hasUsage =
+        info != null &&
+        (Number.isFinite(info.upload) ||
+          Number.isFinite(info.download));
+
       if (
         info &&
+        hasUsage &&
         Number.isFinite(info.total) &&
         info.total > 0
       ) {
@@ -1496,6 +1605,9 @@ function buildSuccessResult(info) {
       info.expire > 0
         ? info.expire
         : null,
+    expireInvalid: Boolean(
+      info.expireInvalid
+    ),
   };
 }
 
@@ -1555,16 +1667,24 @@ function buildCard(
           color: COLORS.accentRed,
         },
         {
-          type: "text",
-          text: name,
-          font: {
-            size: "caption2",
-            weight: "semibold",
-          },
-          textColor: COLORS.accentRed,
+          type: "stack",
+          direction: "row",
+          alignItems: "center",
           flex: 1,
-          maxLines: 1,
-          minScale: 0.7,
+          children: [
+            {
+              type: "text",
+              text: name,
+              font: {
+                size: "caption2",
+                weight: "semibold",
+              },
+              textColor: COLORS.accentRed,
+              maxLines: 1,
+              minScale: 0.7,
+            },
+            { type: "spacer" },
+          ],
         },
         {
           type: "text",
@@ -1613,18 +1733,26 @@ function buildCard(
               displayState.dotColor,
           },
           {
-            type: "text",
-            text:
-              displayState.displayName,
-            font: {
-              size: "caption2",
-              weight: "semibold",
-            },
-            textColor:
-              COLORS.textPrimary,
+            type: "stack",
+            direction: "row",
+            alignItems: "center",
             flex: 1,
-            maxLines: 1,
-            minScale: 0.65,
+            children: [
+              {
+                type: "text",
+                text:
+                  displayState.displayName,
+                font: {
+                  size: "caption2",
+                  weight: "semibold",
+                },
+                textColor:
+                  COLORS.textPrimary,
+                maxLines: 1,
+                minScale: 0.65,
+              },
+              { type: "spacer" },
+            ],
           },
           {
             type: "text",
@@ -1776,7 +1904,8 @@ function getCardDisplayState(
 
   const expireState = getExpireState(
     result.expire,
-    nowTime
+    nowTime,
+    result.expireInvalid
   );
 
   const isExpired =
@@ -1840,8 +1969,16 @@ function getUsageColor(percent) {
 
 function getExpireState(
   expire,
-  nowTime
+  nowTime,
+  expireInvalid = false
 ) {
+  if (expireInvalid) {
+    return {
+      text: "有效期未知",
+      isExpired: false,
+    };
+  }
+
   const rawExpire = Number(expire);
 
   if (
@@ -1925,6 +2062,14 @@ function buildUrl(base, flag) {
 
   try {
     const u = new URL(base);
+
+    for (const key of Array.from(
+      u.searchParams.keys()
+    )) {
+      if (key.toLowerCase() === "flag") {
+        u.searchParams.delete(key);
+      }
+    }
 
     u.searchParams.set(
       "flag",
@@ -2022,31 +2167,59 @@ function parseUserInfo(header) {
   }
 
   const info = {};
+  const segments = header.split(";");
 
-  REGEX_USERINFO.lastIndex = 0;
+  for (const segment of segments) {
+    const part = segment.trim();
+    if (!part) {
+      continue;
+    }
 
-  let match;
+    const eqIndex = part.indexOf("=");
+    if (eqIndex <= 0) {
+      continue;
+    }
 
-  while (
-    (match =
-      REGEX_USERINFO.exec(header)) !==
-    null
-  ) {
-    const key = String(
-      match[1] || ""
-    ).toLowerCase();
+    const key = part
+      .slice(0, eqIndex)
+      .trim()
+      .toLowerCase();
 
     if (!USERINFO_KEYS.has(key)) {
       continue;
     }
 
-    const val = Number(match[2]);
+    const rawVal = part
+      .slice(eqIndex + 1)
+      .trim();
+
+    if (!rawVal) {
+      continue;
+    }
+
+    if (
+      !STRICT_USERINFO_NUMBER_RE.test(
+        rawVal
+      )
+    ) {
+      if (key === "expire") {
+        info.expireInvalid = true;
+      }
+      continue;
+    }
+
+    const val = Number(rawVal);
 
     if (
       Number.isFinite(val) &&
       val >= 0
     ) {
       info[key] = val;
+      if (key === "expire") {
+        info.expireInvalid = false;
+      }
+    } else if (key === "expire") {
+      info.expireInvalid = true;
     }
   }
 

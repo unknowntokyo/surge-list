@@ -143,8 +143,8 @@ const isValidCurToken = tok => !tok || /^[$¥￥€£₩₽₹元]$/.test(tok) |
 function parseAmount(raw) {
   const s = String(raw || "").trim();
   if (!s) return null;
-  // 识别误写在金额位的明确周期标记（如漏打空金额分隔符的 "域名|2026/9/10|1Y"）。
-  if (/^\d+\s*(?:[MYD]|个月|月|年|天)$/i.test(s) && parseCycle(s)) {
+  // 识别误写在金额位的周期标记（如漏打空金额分隔符的 "域名|2026/9/10|1Y"、"13Y"、"年"）。
+  if (/^(?:\d+\s*)?(?:[MYD]|个月|月|年|天)$/i.test(s)) {
     return { text: s, value: null, cur: "", suspiciousCycle: true };
   }
   const m = s.match(/^([A-Za-z$¥￥€£₩₽₹元]*)\s*((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?|\.\d+)\s*([A-Za-z$¥￥€£₩₽₹元]*)$/);
@@ -188,7 +188,8 @@ function parseSubs(env, errors) {
     const validColor = /^#[0-9A-Fa-f]{6}$/.test(colorRaw || "");
     if (colorRaw && !validColor) console.log(`[SubReminder] SUB_${i} 颜色格式有误，已回退品牌色: ${colorRaw}`);
     const color = validColor ? colorRaw.toUpperCase() : brandColor(name);
-    subs.push({ id: `SUB_${i}`, slot: i, name, anchor, cycle, amount, color });
+    const identity = `s_${hash(`${name}\0${anchor.y}/${anchor.m}/${anchor.d}\0${cycle.unit}${cycle.n}`).toString(36)}`;
+    subs.push({ id: `SUB_${i}`, identity, slot: i, name, anchor, cycle, amount, color });
   }
   return subs;
 }
@@ -314,8 +315,8 @@ function notifyIfNeeded(ctx, items, remindDays, todayMs) {
   // 留出 2 天时区宽限，避免不同 TZ_OFFSET 实例在跨日交错窗口提前清理彼此的有效去重记录。
   const cleanupCutoffIso = isoOf(todayMs - 2 * DAY_MS);
   for (const key of Object.keys(state)) {
-    const m = key.match(/^(SUB_\d+)@(\d{4}-\d{2}-\d{2})@(\d+)$/);
-    if (!m || m[2] < cleanupCutoffIso || Number(m[3]) > 60 || !Number.isFinite(state[key]) || state[key] < 0) {
+    const m = key.match(/^(?:SUB_\d+|s_[0-9a-z]+)@(\d{4}-\d{2}-\d{2})@(\d+)$/);
+    if (!m || m[1] < cleanupCutoffIso || Number(m[2]) > 60 || !Number.isFinite(state[key]) || state[key] < 0) {
       delete state[key];
       dirty = true;
     }
@@ -323,19 +324,14 @@ function notifyIfNeeded(ctx, items, remindDays, todayMs) {
   const maxRemind = remindDays[remindDays.length - 1];
   const due = [];
   for (const it of items) {
-    // 覆盖短周期（如 7D/1D）在最大提前提醒窗口内的多期续费，避免漏掉后续期的提前档位。
-    for (let step = 0; step < 64; step++) {
-      const nextMs = nthRenewal(it, it.renewalK + step);
-      const diff = Math.round((nextMs - todayMs) / DAY_MS);
-      if (diff > maxRemind) break;
-      const stage = remindStage(diff, remindDays);
-      if (stage === undefined) continue;
-      const nextIso = isoOf(nextMs);
-      const key = `${it.id}@${nextIso}@${stage}`;
-      if (Object.hasOwn(state, key)) continue;
-      const nd = new Date(nextMs);
-      due.push({ it, diff, month: nd.getUTCMonth() + 1, day: nd.getUTCDate(), key });
-    }
+    // 同一订阅单轮仅检查最近一期，避免短周期叠加长提前天数时单次推送几十期。
+    if (it.diff > maxRemind) continue;
+    const stage = remindStage(it.diff, remindDays);
+    if (stage === undefined) continue;
+    const key = `${it.identity}@${it.nextIso}@${stage}`;
+    const legacyKey = `${it.id}@${it.nextIso}@${stage}`;
+    if (Object.hasOwn(state, key) || Object.hasOwn(state, legacyKey)) continue;
+    due.push({ it, diff: it.diff, month: it.month, day: it.day, key });
   }
   if (due.length) {
     due.sort((a, b) => a.diff - b.diff || a.it.slot - b.it.slot);
@@ -935,7 +931,7 @@ function renderAccessory(family, items, opts) {
         ...(first.diff === 0 ? [] : [mkText("天", 8.5, "medium", "#FFFFFFCC")])
       ], 2, { alignItems: "end" }),
       mkText(name, 9, "medium", "#FFFFFFCC", { textAlign: "center" }), mkSpacer()
-    ], 1, { width: 64, height: 64, alignItems: "center", padding: [0, 6], backgroundImage: ringSrc(first.hasProgress ? first.progress : null) }), mkSpacer()])]);
+    ], 1, { width: 64, height: 64, alignItems: "center", padding: [0, 6, 0, 6], backgroundImage: ringSrc(first.hasProgress ? first.progress : null) }), mkSpacer()])]);
   }
   const row = (it, size, weight) => {
     const digits = String(it.diff).length;

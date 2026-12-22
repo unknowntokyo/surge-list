@@ -10,7 +10,7 @@
  * • 自定义配置：支持最多 6 个专属纪念日，支持公历与农历（每年/一次性）、公历 2/29 自动跳至下一个闰年。
  * • 排序与显示：支持按倒数天数及分类优先级排序，支持常用节日别名与跨分类置顶（置顶最多展示 2 项）。
  * • 状态响应：可根据工作日、周末、法定放假日和调休工作日状态切换背景渐变色。
- * • 当天提醒：节日 / 专属日期首日支持系统通知提醒（定时任务按所配 cron 准点推送；小组件刷新在北京时间 08:02 后兜底补推，凌晨不打扰，失败自动安排 10 分钟后重试）。
+ * • 当天提醒：节日 / 专属日期首日支持系统通知提醒（定时任务按所配 cron 准点推送，纯 cron 失败重试可配合小组件刷新或追加兜底 cron；小组件刷新在北京时间 08:02 后兜底补推，凌晨不打扰，失败自动安排 10 分钟后重试）。
  *
  * ⚙️ 环境变量说明：
  *
@@ -185,7 +185,7 @@ const NOTIFY_CRON_LEASE_KEY =
 const ISO_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
 const EXCLUSIVE_NAME_KEY_RE = /^EXCLUSIVE_NAME_\d+$/;
 const EXCLUSIVE_DATE_KEY_RE = /^EXCLUSIVE_DATE_\d+$/;
-const TEXT_TOKEN_RE = /[\d\/a-zA-Z.\-]+|./gu;
+const TEXT_TOKEN_RE = /[\d\/a-zA-Z.\-]+天?|./gu;
 const LINE_TRIM_RE = /^[，\s]+|[，\s]+$/g;
 const NAME_LIST_SEPARATOR_RE = /[、，,/;；]+/;
 const NAME_LIST_SEPARATOR_CHAR_RE = /^[、，,/;；]$/;
@@ -567,12 +567,15 @@ const splitTextToLines = (str, maxW) => {
   const tokens = String(str ?? "").match(TEXT_TOKEN_RE) || [];
 
   for (const token of tokens) {
-    const tw =
-      token.length > 1
-        ? token.length * 1.1
-        : token.charCodeAt(0) > 255
-          ? 2
-          : 1.1;
+    let tw;
+
+    if (token.length > 1) {
+      tw = token.endsWith("天")
+        ? (token.length - 1) * 1.1 + 2
+        : token.length * 1.1;
+    } else {
+      tw = token.charCodeAt(0) > 255 ? 2 : 1.1;
+    }
 
     if (w + tw > maxW && line) {
       const cleaned = line.replace(LINE_TRIM_RE, "");
@@ -656,10 +659,16 @@ function buildGridRows(displayCache, layoutConfig) {
           { width: layoutConfig.lw }
         ),
 
-        mkText(lineStr, layoutConfig.fz, "medium", C.sub, {
-          flex: 1,
-          maxLines: 1
-        })
+        mkRow(
+          [
+            mkText(lineStr, layoutConfig.fz, "medium", C.sub, {
+              maxLines: 1
+            }),
+            mkSpacer()
+          ],
+          0,
+          { flex: 1 }
+        )
       ]
     }));
   });
@@ -1142,9 +1151,34 @@ function getBoolFromNormalizedEnv(
   return parseBoolValue(value, defaultVal);
 }
 
-function buildNormalizedEnv(rawEnv) {
+function isExpiredOnceExclusiveSpec(spec, todayMs, l2s) {
+  if (!spec || spec.kind !== "once" || !Number.isFinite(todayMs)) {
+    return false;
+  }
+
+  let dateMs = NaN;
+
+  if (spec.calendar === "lunar") {
+    const ymd = resolveLunarExclusiveYMD(
+      l2s,
+      spec.year,
+      spec.month,
+      spec.day
+    );
+    dateMs = ymd ? slashYMDToMs(ymd) : NaN;
+  } else {
+    dateMs = Date.UTC(spec.year, spec.month - 1, spec.day);
+  }
+
+  return Number.isFinite(dateMs) && dateMs < todayMs;
+}
+
+function buildNormalizedEnv(rawEnv, todayMs = NaN) {
   const src = rawEnv && typeof rawEnv === "object" ? rawEnv : {};
   const customNames = [];
+  const l2s = Number.isFinite(todayMs)
+    ? createLunarToSolarConverter()
+    : null;
 
   for (let i = 1; i <= 6; i++) {
     const name = sanitizeEnvStringValue(
@@ -1155,8 +1189,13 @@ function buildNormalizedEnv(rawEnv) {
       `EXCLUSIVE_DATE_${i}`,
       src[`EXCLUSIVE_DATE_${i}`]
     );
+    const spec = parseExclusiveDateSpec(dateStr);
 
-    if (name && parseExclusiveDateSpec(dateStr)) {
+    if (
+      name &&
+      spec &&
+      (!l2s || !isExpiredOnceExclusiveSpec(spec, todayMs, l2s))
+    ) {
       customNames.push(name);
     }
   }
@@ -2053,7 +2092,11 @@ async function fetchOfficialHolidayYear(
 
   const status = resp?.status;
 
-  if (typeof status === "number" && status >= 400) {
+  if (typeof status === "number" && (status < 200 || status >= 300)) {
+    try {
+      const cancelRes = resp?.body?.cancel?.();
+      if (cancelRes?.catch) cancelRes.catch(() => {});
+    } catch (_) {}
     throw new Error(`HTTP ${status}`);
   }
 
@@ -2175,20 +2218,57 @@ async function loadOfficialHolidayDaily(
     )
   );
 
+  const latestCache =
+    readOfficialHolidayCache(ctx, storageKey) || oldCache;
+
+  const finalYears = pruneOfficialYears(
+    latestCache?.years || {},
+    currentYear,
+    todayIso,
+    true
+  );
+
+  const finalCheckedDateByYear = pruneCheckedDateByYear(
+    latestCache?.checkedDateByYear,
+    currentYear,
+    todayIso,
+    finalYears
+  );
+
+  const finalRetryAfterByYear = pruneRetryAfterByYear(
+    latestCache?.retryAfterByYear,
+    currentYear,
+    todayIso
+  );
+
+  const settledNow = Date.now();
+
   for (let i = 0; i < results.length; i++) {
     const result = results[i];
     const year = yearsToFetch[i];
     const key = String(year);
 
     if (result.status === "fulfilled") {
-      mergedYears[key] = result.value;
-      checkedDateByYear[key] = todayIso;
-      delete retryAfterByYear[key];
+      finalYears[key] = result.value;
+      finalCheckedDateByYear[key] = todayIso;
+      delete finalRetryAfterByYear[key];
     } else {
-      const retryIntervalMs = hasOfficialYearData(mergedYears, key)
-        ? OFFICIAL_FAILED_RETRY_INTERVAL_MS
-        : OFFICIAL_MISSING_RETRY_INTERVAL_MS;
-      retryAfterByYear[key] = now + retryIntervalMs;
+      const hasLatestData = hasOfficialYearData(finalYears, key);
+      const isFutureYear = Number(year) > currentYear;
+      const retryIntervalMs =
+        hasLatestData || isFutureYear
+          ? OFFICIAL_FAILED_RETRY_INTERVAL_MS
+          : OFFICIAL_MISSING_RETRY_INTERVAL_MS;
+      if (
+        !hasLatestData ||
+        !isOfficialYearCacheFresh(
+          { years: finalYears, checkedDateByYear: finalCheckedDateByYear },
+          todayIso,
+          year
+        )
+      ) {
+        finalRetryAfterByYear[key] = settledNow + retryIntervalMs;
+      }
 
       warnLog(
         "[Countdown] failed to fetch official holiday:",
@@ -2200,16 +2280,16 @@ async function loadOfficialHolidayDaily(
 
   const newCache =
     normalizeOfficialCachePayload(
-      oldCache,
-      mergedYears,
+      latestCache,
+      finalYears,
       currentYear,
       todayIso,
-      retryAfterByYear,
-      checkedDateByYear
+      finalRetryAfterByYear,
+      finalCheckedDateByYear
     );
 
   try {
-    if (shouldSaveOfficialCache(oldCache, newCache)) {
+    if (shouldSaveOfficialCache(latestCache, newCache)) {
       ctx.storage.setJSON(storageKey, newCache);
     }
   } catch (e) {
@@ -2840,9 +2920,32 @@ function buildOfficialHolidayRangesFromNormalizedDays(
 
   offDays.sort((a, b) => a.ms - b.ms || a.name.localeCompare(b.name));
 
-  const groups = [];
+  // 先按日期聚合同日异名放假记录，避免同日双条记录打断连续区间合并。
+  const mergedOffDays = [];
 
   for (const day of offDays) {
+    const prev = mergedOffDays[mergedOffDays.length - 1];
+
+    if (prev && prev.ms === day.ms) {
+      const parts = splitHolidayNames(prev.name);
+      const seen = new Set(parts);
+
+      for (const p of splitHolidayNames(day.name)) {
+        if (!seen.has(p)) {
+          seen.add(p);
+          parts.push(p);
+        }
+      }
+
+      prev.name = parts.join("、");
+    } else {
+      mergedOffDays.push({ ...day });
+    }
+  }
+
+  const groups = [];
+
+  for (const day of mergedOffDays) {
     const last = groups[groups.length - 1];
 
     if (
@@ -3588,8 +3691,13 @@ function addTodayCountdownItem(
   diff,
   priority,
   duration = 1,
-  sourceKind = "builtin"
+  sourceKind = "builtin",
+  cat = ""
 ) {
+  if (cat === "legal") {
+    state.hasLegalToday = true;
+  }
+
   const key = `${sourceKind === "custom" ? "custom" : "std"}:${name}`;
   const nextItem = {
     name,
@@ -3883,7 +3991,8 @@ function finalizeCountdownResult(state, enablePrioritySort) {
     result,
     todayNoticeText,
     pinnedData,
-    todayItems
+    todayItems,
+    hasLegalToday: Boolean(state.hasLegalToday)
   };
 }
 
@@ -3928,6 +4037,7 @@ function buildCountdownData({
       exclusive: new Map()
     },
     todayItemMap: new Map(),
+    hasLegalToday: false,
     pinnedMap: new Map(),
     pinnedOrderMap,
     pinnedHolidayPartsMap
@@ -3992,7 +4102,8 @@ function buildCountdownData({
         diff,
         priority,
         safeDuration,
-        sourceKind
+        sourceKind,
+        cat
       );
     } else {
       addCategoryCountdownItem(
@@ -4260,7 +4371,11 @@ function notifyTodayIfNeeded(
   const stateRead = readStorageJSONDetailed(ctx, NOTIFY_KEY);
 
   if (!stateRead.ok) {
-    return { sent: false, reason: "storage_error" };
+    return {
+      sent: false,
+      reason: "storage_error",
+      retryAt: nowMs + NOTIFY_FAILED_RETRY_INTERVAL_MS
+    };
   }
 
   let prevState = stateRead.value;
@@ -4272,7 +4387,11 @@ function notifyTodayIfNeeded(
       const legacyRead = readStorageJSONDetailed(ctx, legacyNotifyKey);
 
       if (!legacyRead.ok) {
-        return { sent: false, reason: "storage_error" };
+        return {
+          sent: false,
+          reason: "storage_error",
+          retryAt: nowMs + NOTIFY_FAILED_RETRY_INTERVAL_MS
+        };
       }
 
       if (legacyRead.value && legacyRead.value.date === todayIso) {
@@ -4338,15 +4457,27 @@ function notifyTodayIfNeeded(
       continue;
     }
 
-    if (
-      item.sourceKind !== "custom" &&
-      holidayNameMatchesTokenSet(name, notifiedTokenSet)
-    ) {
-      continue;
+    let notifyName = name;
+
+    if (item.sourceKind !== "custom") {
+      const parts = splitHolidayNames(name);
+      const unnotifiedParts = parts.filter(
+        part => !notifiedTokenSet.has(part)
+      );
+
+      if (unnotifiedParts.length === 0) {
+        continue;
+      }
+
+      notifyName = unnotifiedParts.join("、");
+
+      if (pendingSet.has(notifyName) || notifiedSet.has(notifyName)) {
+        continue;
+      }
     }
 
-    pendingSet.add(name);
-    pendingNames.push(name);
+    pendingSet.add(notifyName);
+    pendingNames.push(notifyName);
   }
 
   if (pendingNames.length === 0) {
@@ -4364,7 +4495,11 @@ function notifyTodayIfNeeded(
 
   if (!claimed) {
     warnLog("[Countdown] failed to persist notify claim before post");
-    return { sent: false, reason: "storage_error" };
+    return {
+      sent: false,
+      reason: "storage_error",
+      retryAt: nowMs + NOTIFY_FAILED_RETRY_INTERVAL_MS
+    };
   }
 
   try {
@@ -4496,10 +4631,11 @@ async function runCountdown(ctx = {}) {
   }
 
   const env = ctx.env ?? {};
-  const normalizedEnv = buildNormalizedEnv(env);
+  let activeDateCtx = dateCtx;
+  let normalizedEnv = buildNormalizedEnv(env, activeDateCtx.todayMs);
   const officialHolidayStorageKey = OFFICIAL_HOLIDAY_KEY;
 
-  const dataEnvStorageFingerprint = buildEnvFingerprintFromNormalized(
+  let dataEnvStorageFingerprint = buildEnvFingerprintFromNormalized(
     normalizedEnv,
     DATA_ENV_KEYS
   );
@@ -4516,14 +4652,14 @@ async function runCountdown(ctx = {}) {
     true
   );
 
-  const {
+  let {
     year: Y,
     weekday: currentDay,
     nowMs,
     todayMs,
     todayIso,
     todayStr
-  } = dateCtx;
+  } = activeDateCtx;
 
   const BASE_CACHE_KEY =
     `${SHARED_STORAGE_SCOPE}:daily:${DAILY_CACHE_VERSION_TEXT}`;
@@ -4601,6 +4737,31 @@ async function runCountdown(ctx = {}) {
       isCron
     }));
 
+    // 异步拉取期间若恰巧跨过北京时间零点，切换至新日期重新计算。
+    const postFetchDateCtx = getBeijingDateContext();
+
+    if (postFetchDateCtx.todayIso !== todayIso) {
+      activeDateCtx = postFetchDateCtx;
+      ({
+        year: Y,
+        weekday: currentDay,
+        nowMs,
+        todayMs,
+        todayIso,
+        todayStr
+      } = activeDateCtx);
+      normalizedEnv = buildNormalizedEnv(env, todayMs);
+      dataEnvStorageFingerprint = buildEnvFingerprintFromNormalized(
+        normalizedEnv,
+        DATA_ENV_KEYS
+      );
+      envFingerprint = getOfficialEnvFingerprint(
+        dataEnvStorageFingerprint,
+        officialHolidayCache
+      );
+      cachedBaseData = readBaseDailyCache(envFingerprint);
+    }
+
     baseData = cachedBaseData;
 
     if (!baseData) {
@@ -4617,7 +4778,7 @@ async function runCountdown(ctx = {}) {
     notifyRes = notifyTodayIfNeeded(
       ctx,
       enableNotify,
-      dateCtx,
+      activeDateCtx,
       baseData.todayItems,
       isCron
     );
@@ -4628,13 +4789,15 @@ async function runCountdown(ctx = {}) {
   }
 
   if (isCron) {
-    const todayLog = baseData.todayNoticeText || "none";
+    const todayCount = Array.isArray(baseData.todayItems)
+      ? baseData.todayItems.length
+      : 0;
     const notifyLog = notifyRes.sent
-      ? notifyRes.names.join("、")
+      ? `sent(${notifyRes.names.length})`
       : notifyRes.reason;
 
     console.log(
-      `[Countdown] cron done (${todayIso}), today=${todayLog}, notify=${notifyLog}`
+      `[Countdown] cron done (${todayIso}), todayCount=${todayCount}, notify=${notifyLog}`
     );
     return;
   }
@@ -4656,19 +4819,36 @@ async function runCountdown(ctx = {}) {
         item.name.trim()
     );
 
-  let refreshIso = dateCtx.nextRefreshIso;
-  const nextDayRefreshMs = Date.parse(dateCtx.nextRefreshIso);
+  const nowForRefresh = Date.now();
+  const nextDayRefreshMs = Date.parse(activeDateCtx.nextRefreshIso);
+  let targetRefreshMs = nextDayRefreshMs;
   const notifyRetryMs = Number(notifyRes?.retryAt);
 
   if (
     enableNotify &&
     hasTodayFirstDay &&
     Number.isFinite(notifyRetryMs) &&
-    notifyRetryMs > Date.now() &&
-    notifyRetryMs < nextDayRefreshMs
+    notifyRetryMs > nowForRefresh &&
+    notifyRetryMs < targetRefreshMs
   ) {
-    refreshIso = new Date(notifyRetryMs).toISOString();
+    targetRefreshMs = notifyRetryMs;
   }
+
+  if (!hasOfficialYearData(officialHolidayCache?.years, Y)) {
+    const currentYearRetryMs = Number(
+      officialHolidayCache?.retryAfterByYear?.[String(Y)]
+    );
+
+    if (
+      Number.isFinite(currentYearRetryMs) &&
+      currentYearRetryMs > nowForRefresh &&
+      currentYearRetryMs < targetRefreshMs
+    ) {
+      targetRefreshMs = currentYearRetryMs;
+    }
+  }
+
+  const refreshIso = new Date(targetRefreshMs).toISOString();
 
   const layoutConfig = LAYOUT_CONFIG;
   const displayCache = buildDisplayCache(result, layoutConfig.maxW);
@@ -4680,10 +4860,13 @@ async function runCountdown(ctx = {}) {
 
   const isOfficialOffDay = officialTodayInfo?.isOffDay === true;
   const isOfficialAdjustedWorkday = officialTodayInfo?.isOffDay === false;
+  const isFallbackLegalOffDay =
+    !officialTodayInfo && Boolean(baseData.hasLegalToday);
 
   const themeKey =
     enableAutoTheme &&
     (isOfficialOffDay ||
+      isFallbackLegalOffDay ||
       (!isOfficialAdjustedWorkday && (currentDay === 0 || currentDay === 6)))
       ? "weekend"
       : "workday";
@@ -4744,7 +4927,8 @@ async function runCountdown(ctx = {}) {
               "时光倒数",
               layoutConfig.titleFz,
               "heavy",
-              C.main
+              C.main,
+              { maxLines: 1 }
             ),
             mkSpacer(),
             mkRow(rightHeaderElements, 4)

@@ -1,6 +1,6 @@
 const codeMap = { HK: '🇭🇰 香港', TW: '🇼🇸 台湾', SG: '🇸🇬 新加坡', JP: '🇯🇵 日本', KR: '🇰🇷 韩国', US: '🇺🇸 美国', DE: '🇩🇪 德国', GB: '🇬🇧 英国', NL: '🇳🇱 荷兰', FR: '🇫🇷 法国', CA: '🇨🇦 加拿大', AU: '🇦🇺 澳大利亚', TR: '🇹🇷 土耳其', MO: '🇲🇴 澳门', RU: '🇷🇺 俄罗斯' };
 
-const cityMap = {
+const cityMap = Object.assign(Object.create(null), {
 
   // 中国香港
   'aberdeen': '香港仔',
@@ -199,13 +199,18 @@ const cityMap = {
   'moscow': '莫斯科',
   'saint petersburg': '圣彼得堡',
   'st petersburg': '圣彼得堡'
-};
+});
 
+const IPPURE_IP_KEYS = ['ip', 'query', 'address'];
 const IPPURE_RESIDENTIAL_KEYS = ['isResidential', 'is_residential', 'residential'];
 const IPPURE_RISK_KEYS = ['fraudScore', 'riskScore', 'risk_score', 'score'];
 
-let CITY_REGEX = null;
-let CITY_REGEX_READY = false;
+const CITY_SUFFIX_RE = /(?:\s+(?:city|municipality|prefecture|metropolitan|special ward|ward|district|county|sar|shi|ku|si|gun))+$/;
+const STRICT_NUMBER_RE = /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$/;
+const MAX_SPEED_TEST_PACKET_MB = 20;
+const MAX_SPEED_TEST_TIMEOUT_MS = 7000;
+const MIN_COMPLETE_SPEED_SECONDS = 0.005;
+const MIN_PARTIAL_SPEED_SECONDS = 0.2;
 
 function now() {
   return typeof performance !== 'undefined' && typeof performance.now === 'function'
@@ -215,24 +220,6 @@ function now() {
 
 function isEnvOn(v) {
   return String(v || '').trim() === '开启';
-}
-
-function escapeRegExp(str) {
-  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
-function getCityRegex() {
-  if (CITY_REGEX_READY) return CITY_REGEX;
-
-  const keys = Object.keys(cityMap)
-    .sort((a, b) => b.length - a.length);
-
-  CITY_REGEX = keys.length
-    ? new RegExp('\\b(' + keys.map(escapeRegExp).join('|') + ')\\b')
-    : null;
-
-  CITY_REGEX_READY = true;
-  return CITY_REGEX;
 }
 
 function normalizeCityKey(text) {
@@ -263,10 +250,10 @@ function translateCity(text) {
     if (translated) return translated;
   }
 
-  const regex = getCityRegex();
-  if (regex) {
-    const match = regex.exec(key);
-    if (match) return cityMap[match[1]];
+  const stripped = key.replace(CITY_SUFFIX_RE, '').trim();
+  if (stripped && stripped !== key) {
+    translated = cityMap[stripped];
+    if (translated) return translated;
   }
 
   return raw;
@@ -303,17 +290,30 @@ function parseBooleanLike(v) {
   return undefined;
 }
 
-function pickFirstValidField(obj, keys) {
+function pickFirstParsedField(obj, keys, parser) {
   if (!obj || typeof obj !== 'object') return undefined;
 
   for (let i = 0; i < keys.length; i++) {
     const value = obj[keys[i]];
-    if (value !== undefined && value !== null && value !== '') {
-      return value;
+    if (value === undefined || value === null || value === '') continue;
+
+    const parsed = parser(value);
+    if (parsed !== undefined && parsed !== null) {
+      return parsed;
     }
   }
 
   return undefined;
+}
+
+function parseNonEmptyString(v) {
+  if (typeof v !== 'string') return null;
+  const s = v.trim();
+  return s || null;
+}
+
+function normalizeIPForCompare(ip) {
+  return typeof ip === 'string' ? ip.trim().toLowerCase() : '';
 }
 
 function parsePositiveFloat(v, fallback) {
@@ -402,21 +402,23 @@ async function getIPInfo(ctx) {
   }
 }
 
-function cancelReader(reader) {
-  if (!reader?.cancel) return;
+function cancelStream(target) {
+  if (!target?.cancel) return;
 
   try {
-    const result = reader.cancel();
+    const result = target.cancel();
     if (result?.catch) result.catch(() => {});
   } catch {}
 }
 
 async function getSpeedTest(ctx, policy, timeoutMs, packetBytes) {
   let downloadedBytes = 0;
+  let body = null;
   let reader = null;
   let timeoutId = null;
   let timedOut = false;
   let streamCompleted = false;
+  let hasError = false;
 
   const start = now();
   const deadline = start + timeoutMs;
@@ -431,22 +433,25 @@ async function getSpeedTest(ctx, policy, timeoutMs, packetBytes) {
       }
     );
 
-    if (response.status < 200 || response.status >= 300) {
-      throw new Error(`HTTP ${response.status}`);
+    body = response?.body || null;
+
+    if (!response || response.status < 200 || response.status >= 300) {
+      throw new Error(`HTTP ${response?.status}`);
     }
 
-    reader = response.body?.getReader?.();
+    reader = body?.getReader?.();
     if (!reader) throw new Error('Reader Error');
 
     const remainingMs = deadline - now();
     if (remainingMs <= 0) {
+      timedOut = true;
       throw new Error('Timeout');
     }
 
     const timeoutPromise = new Promise((_, reject) => {
       timeoutId = setTimeout(() => {
         timedOut = true;
-        cancelReader(reader);
+        cancelStream(reader);
         reject(new Error('Timeout'));
       }, Math.max(1, Math.ceil(remainingMs)));
     });
@@ -469,13 +474,23 @@ async function getSpeedTest(ctx, policy, timeoutMs, packetBytes) {
       }
 
       downloadedBytes += value?.byteLength || value?.length || 0;
+
+      if (downloadedBytes >= packetBytes) {
+        streamCompleted = true;
+        break;
+      }
     }
   } catch {
+    if (!timedOut) {
+      hasError = true;
+    }
   } finally {
     if (timeoutId) clearTimeout(timeoutId);
 
-    if (!streamCompleted) {
-      cancelReader(reader);
+    if (reader && !streamCompleted) {
+      cancelStream(reader);
+    } else if (!reader && body) {
+      cancelStream(body);
     }
 
     if (reader?.releaseLock) {
@@ -485,10 +500,14 @@ async function getSpeedTest(ctx, policy, timeoutMs, packetBytes) {
     }
   }
 
-  if (downloadedBytes <= 0) return '⚠️ 测速失败';
+  if (hasError || downloadedBytes <= 0) return '⚠️ 测速失败';
 
   const seconds = (now() - start) / 1000;
-  if (seconds < 0.2) return '⚠️ 测速失败';
+  const minSeconds = streamCompleted
+    ? MIN_COMPLETE_SPEED_SECONDS
+    : MIN_PARTIAL_SPEED_SECONDS;
+
+  if (seconds < minSeconds) return '⚠️ 测速失败';
 
   return `${((downloadedBytes * 8) / 1e6 / seconds).toFixed(1)} Mbps`;
 }
@@ -510,10 +529,19 @@ function formatNativeType(isResidential) {
 }
 
 function formatRiskLevel(risk) {
-  if (risk === undefined || risk === null || risk === '') return null;
+  let score;
 
-  const score = Number(risk);
-  if (!Number.isFinite(score)) return null;
+  if (typeof risk === 'number') {
+    score = risk;
+  } else if (typeof risk === 'string') {
+    const raw = risk.trim();
+    if (!raw || !STRICT_NUMBER_RE.test(raw)) return null;
+    score = Number(raw);
+  } else {
+    return null;
+  }
+
+  if (!Number.isFinite(score) || score < 0) return null;
 
   if (score >= 80) return `极高风险 (${score})`;
   if (score >= 70) return `高风险 (${score})`;
@@ -522,27 +550,45 @@ function formatRiskLevel(risk) {
   return `纯净低危 (${score})`;
 }
 
-function makeIPPureStatus(failed, reason) {
+function makeIPPureStatus(failed, reason, mismatch = false) {
   if (reason) {
     console.log(failed ? 'IPPure不可用:' : '暂无评级:', reason);
   }
 
   return {
     failed,
+    mismatch,
     nativeText: null,
-    riskText: failed ? null : '暂无评级'
+    riskText: failed || mismatch ? null : '暂无评级'
   };
 }
 
-function normalizeIPPureInfo(d) {
+function normalizeIPPureInfo(d, expectedIp) {
   const data = pickIPPureData(d);
   if (!data) return makeIPPureStatus(false, 'IPPure返回数据为空');
 
-  const rawResidential = pickFirstValidField(data, IPPURE_RESIDENTIAL_KEYS);
-  const rawRiskScore = pickFirstValidField(data, IPPURE_RISK_KEYS);
+  const pureIp =
+    pickFirstParsedField(data, IPPURE_IP_KEYS, parseNonEmptyString) ||
+    pickFirstParsedField(d, IPPURE_IP_KEYS, parseNonEmptyString);
+  const normExpectedIp = normalizeIPForCompare(expectedIp);
+  const normPureIp = normalizeIPForCompare(pureIp);
 
-  const nativeText = formatNativeType(parseBooleanLike(rawResidential));
-  const riskText = formatRiskLevel(rawRiskScore);
+  if (normExpectedIp && normPureIp && normExpectedIp !== normPureIp) {
+    console.log('IPPure出口不一致:', `${normExpectedIp} vs ${normPureIp}`);
+    return makeIPPureStatus(false, null, true);
+  }
+
+  const isResidential = pickFirstParsedField(
+    data,
+    IPPURE_RESIDENTIAL_KEYS,
+    parseBooleanLike
+  );
+  const nativeText = formatNativeType(isResidential);
+  const riskText = pickFirstParsedField(
+    data,
+    IPPURE_RISK_KEYS,
+    formatRiskLevel
+  );
 
   if (!nativeText && !riskText) {
     console.log('IPPure字段缺失，返回字段:', Object.keys(data).join(','));
@@ -551,12 +597,13 @@ function normalizeIPPureInfo(d) {
 
   return {
     failed: false,
+    mismatch: false,
     nativeText,
     riskText
   };
 }
 
-async function getIPPureInfo(ctx, policy) {
+async function getIPPureInfo(ctx, policy, expectedIp) {
   try {
     const res = await ctx.http.get('https://my.ippure.com/v1/info', {
       timeout: 5000,
@@ -565,6 +612,7 @@ async function getIPPureInfo(ctx, policy) {
     });
 
     if (res.status < 200 || res.status >= 300) {
+      cancelStream(res.body);
       console.log('IPPure HTTP状态异常:', res.status);
       return makeIPPureStatus(true, `HTTP ${res.status}`);
     }
@@ -575,7 +623,7 @@ async function getIPPureInfo(ctx, policy) {
       return makeIPPureStatus(false, 'IPPure返回内容为空');
     }
 
-    return normalizeIPPureInfo(d);
+    return normalizeIPPureInfo(d, expectedIp);
   } catch (e) {
     console.log('IPPure信息获取失败:', e);
     return makeIPPureStatus(true, 'IPPure请求失败或超时');
@@ -585,6 +633,7 @@ async function getIPPureInfo(ctx, policy) {
 function formatIPPureText(ipPureInfo) {
   if (!ipPureInfo) return null;
   if (ipPureInfo.failed) return 'IPPure信息获取失败';
+  if (ipPureInfo.mismatch) return '出口不一致';
 
   const nativeText = ipPureInfo.nativeText;
   const riskText = ipPureInfo.riskText;
@@ -650,7 +699,7 @@ function modResponseBody(ipInfo, speedMbps, ipPureInfo) {
       ? `AS${ipInfo.asn} ${ipInfo.as_desc || ''}`.trim()
       : '未知',
 
-    '客户端': ipInfo.user_agent
+    '客户端': typeof ipInfo.user_agent === 'string' && ipInfo.user_agent
       ? ipInfo.user_agent.replace(/^egern/i, 'Egern')
       : 'Egern'
   };
@@ -718,12 +767,14 @@ export default async function(ctx) {
   let speedTask = null;
 
   if (showSpeedTest) {
-    const speedTimeoutMs = Math.floor(
-      parsePositiveFloat(env.SPEED_TEST_TIMEOUT, 5) * 1000
+    const speedTimeoutMs = Math.min(
+      MAX_SPEED_TEST_TIMEOUT_MS,
+      Math.floor(parsePositiveFloat(env.SPEED_TEST_TIMEOUT, 5) * 1000)
     );
 
-    const speedPacketBytes = Math.floor(
-      parsePositiveFloat(env.SPEED_TEST_PACKET, 3) * 1048576
+    const speedPacketBytes = Math.min(
+      MAX_SPEED_TEST_PACKET_MB * 1048576,
+      Math.floor(parsePositiveFloat(env.SPEED_TEST_PACKET, 3) * 1048576)
     );
 
     speedTask = getSpeedTest(
@@ -735,7 +786,7 @@ export default async function(ctx) {
   }
 
   const ipPureTask = showIPPure
-    ? getIPPureInfo(ctx, policy)
+    ? getIPPureInfo(ctx, policy, ipInfo.ip)
     : null;
 
   const [speedMbps, ipPureInfo] = await Promise.all([

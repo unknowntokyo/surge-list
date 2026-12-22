@@ -5,11 +5,18 @@
  * 2、下行测速数据量 SPEED_TEST_PACKET，默认为 3MB
  */
 
+const KB = 1024;
 const MB = 1048576;
 const DEFAULT_POLICY = 'DIRECT';
 const DEFAULT_PACKET_MB = 3;
+const MAX_PACKET_MB = 20;
 const TIMEOUT = 8000;
+const CACHE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+const MAX_FUTURE_SKEW_MS = 5 * 60 * 1000;
+const MIN_COMPLETE_DURATION_S = 0.005;
+const MIN_PARTIAL_DURATION_S = 0.2;
 const FAILED_TEXT = '⚠️ 测速失败';
+const PACKET_RE = /^(\d+(?:\.\d+)?|\.\d+)\s*(kb|kib|mb|mib)?$/i;
 
 const BAR_MIN_WIDTH = 30;
 const BAR_MAX_WIDTH = 140;
@@ -28,13 +35,28 @@ function getPolicy(value) {
 }
 
 function getPacketBytes(value) {
-  const mb = parseFloat(value);
-  if (!Number.isFinite(mb) || mb <= 0) {
-    return DEFAULT_PACKET_MB * MB;
+  const defaultBytes = DEFAULT_PACKET_MB * MB;
+  if (value === null || value === undefined) {
+    return defaultBytes;
   }
 
-  const bytes = Math.floor(mb * MB);
-  return bytes > 0 ? bytes : DEFAULT_PACKET_MB * MB;
+  const raw = String(value).trim();
+  const match = PACKET_RE.exec(raw);
+  if (!match) {
+    return defaultBytes;
+  }
+
+  const amount = Number(match[1]);
+  if (!Number.isFinite(amount) || amount <= 0) {
+    return defaultBytes;
+  }
+
+  const unit = (match[2] || 'mb').toLowerCase();
+  const unitBytes = unit === 'kb' || unit === 'kib' ? KB : MB;
+  const maxBytes = MAX_PACKET_MB * MB;
+  const bytes = Math.min(Math.floor(amount * unitBytes), maxBytes);
+
+  return bytes > 0 ? bytes : defaultBytes;
 }
 
 function normalizeSpeedData(data) {
@@ -47,12 +69,16 @@ function normalizeSpeedData(data) {
   const duration = Number(data.duration);
   const timestamp = Number(data.timestamp);
 
-  return {
-    mbps: Number.isFinite(mbps) && mbps >= 0 ? mbps : 0,
-    mBs: Number.isFinite(mBs) && mBs >= 0 ? mBs : 0,
-    duration: Number.isFinite(duration) && duration >= 0 ? duration : 0,
-    timestamp: Number.isFinite(timestamp) && timestamp > 0 ? timestamp : 0
-  };
+  if (
+    !Number.isFinite(mbps) || mbps <= 0 ||
+    !Number.isFinite(mBs) || mBs <= 0 ||
+    !Number.isFinite(duration) || duration <= 0 ||
+    !Number.isFinite(timestamp) || timestamp <= 0
+  ) {
+    return { ...DEFAULT_SPEED_DATA };
+  }
+
+  return { mbps, mBs, duration, timestamp };
 }
 
 function formatTime(timestamp) {
@@ -104,20 +130,43 @@ function getBarWidth(mbps) {
   return Math.min(Math.max(width, BAR_MIN_WIDTH), BAR_MAX_WIDTH);
 }
 
-function loadCachedSpeedData(ctx, cacheKey) {
+function loadCachedSpeedData(ctx, cacheKey, nowTime) {
   try {
-    return normalizeSpeedData(ctx.storage.getJSON(cacheKey));
+    const cached = normalizeSpeedData(ctx.storage.getJSON(cacheKey));
+    if (cached.timestamp <= 0) {
+      return { ...DEFAULT_SPEED_DATA };
+    }
+
+    const age = nowTime - cached.timestamp;
+    if (age > CACHE_MAX_AGE_MS || age < -MAX_FUTURE_SKEW_MS) {
+      return { ...DEFAULT_SPEED_DATA };
+    }
+
+    return cached;
   } catch {
     return { ...DEFAULT_SPEED_DATA };
   }
 }
 
+function cancelStream(target) {
+  if (!target?.cancel) return;
+
+  try {
+    const result = target.cancel();
+    if (result?.catch) result.catch(() => {});
+  } catch {}
+}
+
 async function measureSpeed(ctx, url, policy, packetBytes) {
   let body;
   let reader;
+  let timeoutId = null;
+  let timedOut = false;
   let completed = false;
+  let hasError = false;
   let downloadedBytes = 0;
   const startTime = Date.now();
+  const deadline = startTime + TIMEOUT;
 
   try {
     const response = await ctx.http.get(url, {
@@ -138,12 +187,30 @@ async function measureSpeed(ctx, url, policy, packetBytes) {
       return null;
     }
 
+    const remainingMs = deadline - Date.now();
+    if (remainingMs <= 0) {
+      timedOut = true;
+      return null;
+    }
+
+    const timeoutPromise = new Promise((_, reject) => {
+      timeoutId = setTimeout(() => {
+        timedOut = true;
+        cancelStream(reader);
+        reject(new Error('Timeout'));
+      }, Math.max(1, remainingMs));
+    });
+
     while (true) {
-      if (Date.now() - startTime >= TIMEOUT) {
+      const { done, value } = await Promise.race([
+        reader.read(),
+        timeoutPromise
+      ]);
+
+      if (timedOut) {
         break;
       }
 
-      const { done, value } = await reader.read();
       if (done) {
         completed = true;
         break;
@@ -152,37 +219,50 @@ async function measureSpeed(ctx, url, policy, packetBytes) {
       downloadedBytes += value?.byteLength || value?.length || 0;
 
       if (downloadedBytes >= packetBytes) {
+        completed = true;
         break;
       }
     }
+  } catch {
+    if (!timedOut) {
+      hasError = true;
+    }
+  } finally {
+    if (timeoutId) clearTimeout(timeoutId);
 
-    const duration = (Date.now() - startTime) / 1000;
-
-    if (downloadedBytes <= 0 || duration < 0.2) {
-      return null;
+    if (reader && !completed) {
+      cancelStream(reader);
+    } else if (!reader && body) {
+      cancelStream(body);
     }
 
-    const speedMBs = downloadedBytes / MB / duration;
-
-    return {
-      mbps: Number((speedMBs * 8).toFixed(1)),
-      mBs: Number(speedMBs.toFixed(2)),
-      duration: Number(duration.toFixed(2)),
-      timestamp: Date.now()
-    };
-  } catch {
-    return null;
-  } finally {
-    if (reader && !completed) {
+    if (reader?.releaseLock) {
       try {
-        await reader.cancel();
-      } catch {}
-    } else if (!reader && body) {
-      try {
-        await body.cancel?.();
+        reader.releaseLock();
       } catch {}
     }
   }
+
+  if (hasError || downloadedBytes <= 0) {
+    return null;
+  }
+
+  const duration = (Date.now() - startTime) / 1000;
+  const minDuration = completed ? MIN_COMPLETE_DURATION_S : MIN_PARTIAL_DURATION_S;
+
+  if (duration < minDuration) {
+    return null;
+  }
+
+  const speedMBs = downloadedBytes / MB / duration;
+  const mbps = (downloadedBytes * 8) / 1e6 / duration;
+
+  return {
+    mbps: Number(mbps.toFixed(1)),
+    mBs: Number(speedMBs.toFixed(2)),
+    duration: Number(duration.toFixed(2)),
+    timestamp: Date.now()
+  };
 }
 
 export default async function(ctx) {
@@ -194,6 +274,7 @@ export default async function(ctx) {
   const measuredData = await measureSpeed(ctx, speedTestUrl, policy, packetBytes);
 
   let speedData;
+  let isFallback = false;
   if (measuredData) {
     speedData = measuredData;
 
@@ -201,10 +282,11 @@ export default async function(ctx) {
       ctx.storage.setJSON(cacheKey, speedData);
     } catch {}
   } else {
-    speedData = loadCachedSpeedData(ctx, cacheKey);
+    speedData = loadCachedSpeedData(ctx, cacheKey, Date.now());
+    isFallback = speedData.timestamp > 0 && speedData.duration > 0 && speedData.mbps > 0;
   }
 
-  const failed = speedData.timestamp <= 0 || speedData.duration <= 0;
+  const failed = speedData.timestamp <= 0 || speedData.duration <= 0 || speedData.mbps <= 0;
 
   const layout = ctx.widgetFamily === 'systemSmall'
     ? {
@@ -231,6 +313,11 @@ export default async function(ctx) {
   const { icon, color } = getSpeedStyle(speedData.mbps, failed);
   const barWidth = failed ? 80 : getBarWidth(speedData.mbps);
   const timeStr = failed ? '--:--' : formatTime(speedData.timestamp);
+  const statusText = failed
+    ? '↻ --:--'
+    : isFallback
+      ? `旧 ${timeStr}`
+      : `↻ ${timeStr}`;
 
   const mainText = failed
     ? FAILED_TEXT
@@ -264,7 +351,7 @@ export default async function(ctx) {
         { type: 'spacer' },
         {
           type: 'text',
-          text: `↻ ${timeStr}`,
+          text: statusText,
           font: { size: 'caption2' },
           textColor: { light: '#8E8E93', dark: '#8E8E93' }
         }
@@ -280,6 +367,8 @@ export default async function(ctx) {
           type: 'text',
           text: mainText,
           textAlign: 'center',
+          maxLines: 2,
+          minScale: 0.7,
           font: {
             size: mainFontSize,
             weight: 'bold'

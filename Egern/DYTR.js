@@ -33,7 +33,8 @@ const colors = {
 };
 
 const SPACE_RE = /\s+/g;
-const ZERO_HOT_RE = /^0+(?:\.0+)?(?:万)?$/;
+const NEWLINE_RE = /[\r\n]+/g;
+const ZERO_HOT_RE = /^(?:0+(?:\.0+)?(?:万)?|-+|n\/a)$/i;
 
 export default async function(ctx) {
   try {
@@ -51,6 +52,10 @@ async function fetchHotData(ctx) {
   const resp = await ctx.http.get(API_URL, REQUEST_OPTIONS);
 
   if (resp.status < 200 || resp.status >= 300) {
+    try {
+      const r = resp.body?.cancel?.();
+      if (r?.catch) r.catch(() => {});
+    } catch {}
     throw new Error(`HTTP ${resp.status}`);
   }
 
@@ -99,11 +104,15 @@ function buildHotRows(hotList) {
 }
 
 function toText(value) {
-  if (value === null || value === undefined) {
+  if (typeof value === 'number') {
+    return Number.isFinite(value) ? String(value) : '';
+  }
+
+  if (typeof value !== 'string') {
     return '';
   }
 
-  return String(value).trim();
+  return value.replace(NEWLINE_RE, ' ').trim();
 }
 
 function makeWidget(rows) {
@@ -135,14 +144,23 @@ function makeHeader(statusText) {
         height: 16
       },
       {
-        type: 'text',
-        text: '抖音热榜',
-        font: {
-          size: 'subheadline',
-          weight: 'bold'
-        },
-        textColor: colors.primary,
-        flex: 1
+        type: 'stack',
+        direction: 'row',
+        alignItems: 'center',
+        flex: 1,
+        children: [
+          {
+            type: 'text',
+            text: '抖音热榜',
+            font: {
+              size: 'subheadline',
+              weight: 'bold'
+            },
+            textColor: colors.primary,
+            maxLines: 1
+          },
+          { type: 'spacer' }
+        ]
       },
       {
         type: 'text',
@@ -174,14 +192,22 @@ function makeHotItem(rank, text, hot) {
         textAlign: 'center'
       },
       {
-        type: 'text',
-        text,
-        font: {
-          size: 'subheadline'
-        },
-        textColor: colors.primary,
+        type: 'stack',
+        direction: 'row',
+        alignItems: 'center',
         flex: 1,
-        maxLines: 1
+        children: [
+          {
+            type: 'text',
+            text,
+            font: {
+              size: 'subheadline'
+            },
+            textColor: colors.primary,
+            maxLines: 1
+          },
+          { type: 'spacer' }
+        ]
       },
       {
         type: 'text',
@@ -189,7 +215,9 @@ function makeHotItem(rank, text, hot) {
         font: {
           size: 'caption1'
         },
-        textColor: colors.secondary
+        textColor: colors.secondary,
+        maxLines: 1,
+        minScale: 0.7
       }
     ]
   };
