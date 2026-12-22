@@ -505,6 +505,8 @@ DOMAIN-SUFFIX,sex-11.com
 DOMAIN-SUFFIX,t66y.com
 DOMAIN-SUFFIX,theporndude.com
 DOMAIN-SUFFIX,tokyo-porn-tube.com
+DOMAIN-SUFFIX,xvideos.com
+DOMAIN-SUFFIX,xvideos-cdn.com
 DOMAIN-SUFFIX,youav.com
 DOMAIN-SUFFIX,youporn.com
 DOMAIN-KEYWORD,porn
@@ -513,7 +515,6 @@ DOMAIN-KEYWORD,jiuse
 DOMAIN-KEYWORD,missav
 DOMAIN-KEYWORD,netflav
 DOMAIN-KEYWORD,sex
-DOMAIN-KEYWORD,xvideo
 
 # > CDN/AWS
 DOMAIN-SUFFIX,akamai.com
