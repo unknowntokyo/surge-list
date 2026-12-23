@@ -90,11 +90,19 @@ function addMonths(y, m, d, k) {
 }
 
 function today(tzOffsetHours) {
-  const local = new Date(Date.now() + tzOffsetHours * 3600000);
+  const nowMs = Date.now();
+  const local = new Date(nowMs + tzOffsetHours * 3600000);
   const todayMs = toMs(local.getUTCFullYear(), local.getUTCMonth() + 1, local.getUTCDate());
-  // 下一次刷新：本地次日 00:01
+  const localMinutes = local.getUTCHours() * 60 + local.getUTCMinutes();
+  // 下一次刷新：本地次日 00:01；小组件早间静音期（07:30 前）如有到期提醒则改排当天 07:30
   const refreshMs = todayMs + DAY_MS + 60000 - tzOffsetHours * 3600000;
-  return { todayMs, refreshIso: new Date(refreshMs).toISOString() };
+  const morningMs = todayMs + (7 * 60 + 30) * 60000 - tzOffsetHours * 3600000;
+  return {
+    todayMs,
+    isQuiet: localMinutes < 7 * 60 + 30,
+    refreshIso: new Date(refreshMs).toISOString(),
+    morningIso: morningMs > nowMs ? new Date(morningMs).toISOString() : null
+  };
 }
 
 function hash(str) {
@@ -972,22 +980,31 @@ export default async function (ctx = {}) {
     const t = today(tz), remindDays = parseRemindDays(env.REMIND_DAYS, errors);
     const items = parseSubs(env, errors).map(sub => computeRenewal(sub, t.todayMs)).sort((a, b) => a.diff - b.diff || a.slot - b.slot);
     if (errors.length) console.log(`[SubReminder] ${errors.join("；")}`);
-    // NOTIFY 为全局开关；小组件、定时和手动运行都按提醒档位与去重状态检查通知。
-    if (String(env.NOTIFY ?? "true").trim().toLowerCase() !== "false") {
-      try {
-        notifyIfNeeded(ctx, items, remindDays, t.todayMs);
-      } catch (e) {
-        console.log(`[SubReminder] notification phase failed: ${e}`);
+    // NOTIFY 为全局开关；定时和手动不受静音限制，小组件刷新在本地 07:30 前静音并排期到 07:30 补推。
+    const isEnvOff = v => /^(?:false|0|no|off|disabled|关闭|否)$/i.test(String(v ?? "true").trim());
+    let refreshIso = t.refreshIso;
+    if (!isEnvOff(env.NOTIFY)) {
+      if (ctx.widgetFamily && t.isQuiet) {
+        const maxRemind = remindDays[remindDays.length - 1];
+        if (t.morningIso && items.some(it => it.diff <= maxRemind)) {
+          refreshIso = t.morningIso;
+        }
+      } else {
+        try {
+          notifyIfNeeded(ctx, items, remindDays, t.todayMs);
+        } catch (e) {
+          console.log(`[SubReminder] notification phase failed: ${e}`);
+        }
       }
     }
     if (!ctx.widgetFamily) return;
-    const showTotal = String(env.SHOW_TOTAL ?? "true").trim().toLowerCase() !== "false";
+    const showTotal = !isEnvOff(env.SHOW_TOTAL);
     const { totals, omitted } = monthlyTotals(items);
     const opts = {
       showTotal, totals,
       // 只有标题实际显示月均时（无配置错误且有月均），"未计入月均"的说明才有意义，否则不占大号列表的行位。
       omitted: !errors.length && showTotal && totals.length ? omitted : 0,
-      errors, refreshIso: t.refreshIso
+      errors, refreshIso
     };
     const family = String(ctx.widgetFamily);
     if (family.startsWith("accessory")) return renderAccessory(family, items, opts);
@@ -997,6 +1014,7 @@ export default async function (ctx = {}) {
     return renderLarge(items, opts, family === "systemExtraLarge");
   } catch (e) {
     console.log(`[SubReminder] failed: ${e}`);
+    if (!ctx.widgetFamily) return;
     // 此兜底不读取环境、时区或当前日期，入口任意阶段失败仍可返回组件。
     return { type: "widget", padding: 8, children: [mkText("订阅提醒出错", 12, "medium", C.red)] };
   }

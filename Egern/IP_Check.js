@@ -1,4 +1,4 @@
-const codeMap = { HK: '🇭🇰 香港', TW: '🇼🇸 台湾', SG: '🇸🇬 新加坡', JP: '🇯🇵 日本', KR: '🇰🇷 韩国', US: '🇺🇸 美国', DE: '🇩🇪 德国', GB: '🇬🇧 英国', NL: '🇳🇱 荷兰', FR: '🇫🇷 法国', CA: '🇨🇦 加拿大', AU: '🇦🇺 澳大利亚', TR: '🇹🇷 土耳其', MO: '🇲🇴 澳门', RU: '🇷🇺 俄罗斯' };
+const codeMap = { CN: '🇨🇳 中国', HK: '🇭🇰 香港', TW: '🇼🇸 台湾', SG: '🇸🇬 新加坡', JP: '🇯🇵 日本', KR: '🇰🇷 韩国', US: '🇺🇸 美国', DE: '🇩🇪 德国', GB: '🇬🇧 英国', NL: '🇳🇱 荷兰', FR: '🇫🇷 法国', CA: '🇨🇦 加拿大', AU: '🇦🇺 澳大利亚', TR: '🇹🇷 土耳其', MO: '🇲🇴 澳门', RU: '🇷🇺 俄罗斯' };
 
 const cityMap = Object.assign(Object.create(null), {
 
@@ -210,6 +210,7 @@ const cityMap = Object.assign(Object.create(null), {
 
 const IPPURE_IP_KEYS = ['ip', 'query', 'address'];
 const IPPURE_RESIDENTIAL_KEYS = ['isResidential', 'is_residential', 'residential'];
+const IPPURE_BROADCAST_KEYS = ['isBroadcast', 'is_broadcast', 'broadcast'];
 const IPPURE_RISK_KEYS = ['fraudScore', 'riskScore', 'risk_score', 'score'];
 
 const CITY_SUFFIX_RE = /(?:\s+(?:city|municipality|prefecture|metropolitan|special ward|ward|district|county|sar|shi|ku|si|gun))+$/;
@@ -424,6 +425,7 @@ async function getSpeedTest(ctx, policy, timeoutMs, packetBytes) {
   let reader = null;
   let timeoutId = null;
   let timedOut = false;
+  let streamEnded = false;
   let streamCompleted = false;
   let hasError = false;
 
@@ -476,7 +478,8 @@ async function getSpeedTest(ctx, policy, timeoutMs, packetBytes) {
       }
 
       if (done) {
-        streamCompleted = true;
+        streamEnded = true;
+        streamCompleted = downloadedBytes >= packetBytes;
         break;
       }
 
@@ -494,7 +497,7 @@ async function getSpeedTest(ctx, policy, timeoutMs, packetBytes) {
   } finally {
     if (timeoutId) clearTimeout(timeoutId);
 
-    if (reader && !streamCompleted) {
+    if (reader && !streamEnded) {
       cancelStream(reader);
     } else if (!reader && body) {
       cancelStream(body);
@@ -507,7 +510,9 @@ async function getSpeedTest(ctx, policy, timeoutMs, packetBytes) {
     }
   }
 
-  if (hasError || downloadedBytes <= 0) return '⚠️ 测速失败';
+  if (hasError || downloadedBytes <= 0 || (streamEnded && !streamCompleted)) {
+    return '⚠️ 测速失败';
+  }
 
   const seconds = (now() - start) / 1000;
   const minSeconds = streamCompleted
@@ -516,7 +521,10 @@ async function getSpeedTest(ctx, policy, timeoutMs, packetBytes) {
 
   if (seconds < minSeconds) return '⚠️ 测速失败';
 
-  return `${((downloadedBytes * 8) / 1e6 / seconds).toFixed(1)} Mbps`;
+  const mbps = Number(((downloadedBytes * 8) / 1e6 / seconds).toFixed(1));
+  if (mbps <= 0) return '⚠️ 测速失败';
+
+  return `${mbps.toFixed(1)} Mbps`;
 }
 
 function pickIPPureData(d) {
@@ -528,9 +536,17 @@ function pickIPPureData(d) {
   return d;
 }
 
-function formatNativeType(isResidential) {
-  if (isResidential === true) return '原生住宅';
-  if (isResidential === false) return '商业机房';
+function formatNativeType(isResidential, isBroadcast) {
+  if (isResidential === true) {
+    if (isBroadcast === false) return '原生住宅';
+    if (isBroadcast === true) return '广播住宅';
+    return '住宅IP';
+  }
+  if (isResidential === false) {
+    if (isBroadcast === false) return '原生机房';
+    if (isBroadcast === true) return '广播机房';
+    return '机房IP';
+  }
 
   return null;
 }
@@ -581,8 +597,16 @@ function normalizeIPPureInfo(d, expectedIp) {
   const normPureIp = normalizeIPForCompare(pureIp);
 
   if (normExpectedIp && normPureIp && normExpectedIp !== normPureIp) {
+    const familyMismatch =
+      normExpectedIp.includes(':') !== normPureIp.includes(':');
     console.log('IPPure出口不一致:', `${normExpectedIp} vs ${normPureIp}`);
-    return makeIPPureStatus(false, null, true);
+    return {
+      failed: false,
+      mismatch: true,
+      familyMismatch,
+      nativeText: null,
+      riskText: null
+    };
   }
 
   const isResidential = pickFirstParsedField(
@@ -590,7 +614,12 @@ function normalizeIPPureInfo(d, expectedIp) {
     IPPURE_RESIDENTIAL_KEYS,
     parseBooleanLike
   );
-  const nativeText = formatNativeType(isResidential);
+  const isBroadcast = pickFirstParsedField(
+    data,
+    IPPURE_BROADCAST_KEYS,
+    parseBooleanLike
+  );
+  const nativeText = formatNativeType(isResidential, isBroadcast);
   const riskText = pickFirstParsedField(
     data,
     IPPURE_RISK_KEYS,
@@ -640,7 +669,9 @@ async function getIPPureInfo(ctx, policy, expectedIp) {
 function formatIPPureText(ipPureInfo) {
   if (!ipPureInfo) return null;
   if (ipPureInfo.failed) return 'IPPure信息获取失败';
-  if (ipPureInfo.mismatch) return '出口不一致';
+  if (ipPureInfo.mismatch) {
+    return ipPureInfo.familyMismatch ? '双栈出口(v4/v6)' : '出口不一致';
+  }
 
   const nativeText = ipPureInfo.nativeText;
   const riskText = ipPureInfo.riskText;
@@ -740,7 +771,10 @@ export default async function(ctx) {
   if (!ctx.response) return;
 
   const env = ctx.env || {};
-  const policy = env.POLICY || 'DIRECT';
+  const policy =
+    typeof env.POLICY === 'string' && env.POLICY.trim()
+      ? env.POLICY.trim()
+      : 'DIRECT';
 
   const ipResult = await getIPInfo(ctx);
 

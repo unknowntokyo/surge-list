@@ -11,6 +11,7 @@ const DEFAULT_POLICY = 'DIRECT';
 const DEFAULT_PACKET_MB = 3;
 const MAX_PACKET_MB = 20;
 const TIMEOUT = 8000;
+const REFRESH_INTERVAL_MS = 60 * 60 * 1000;
 const CACHE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 const MAX_FUTURE_SKEW_MS = 5 * 60 * 1000;
 const MIN_COMPLETE_DURATION_S = 0.005;
@@ -162,6 +163,7 @@ async function measureSpeed(ctx, url, policy, packetBytes) {
   let reader;
   let timeoutId = null;
   let timedOut = false;
+  let streamEnded = false;
   let completed = false;
   let hasError = false;
   let downloadedBytes = 0;
@@ -212,7 +214,8 @@ async function measureSpeed(ctx, url, policy, packetBytes) {
       }
 
       if (done) {
-        completed = true;
+        streamEnded = true;
+        completed = downloadedBytes >= packetBytes;
         break;
       }
 
@@ -230,7 +233,7 @@ async function measureSpeed(ctx, url, policy, packetBytes) {
   } finally {
     if (timeoutId) clearTimeout(timeoutId);
 
-    if (reader && !completed) {
+    if (reader && !streamEnded) {
       cancelStream(reader);
     } else if (!reader && body) {
       cancelStream(body);
@@ -243,7 +246,7 @@ async function measureSpeed(ctx, url, policy, packetBytes) {
     }
   }
 
-  if (hasError || downloadedBytes <= 0) {
+  if (hasError || downloadedBytes <= 0 || (streamEnded && !completed)) {
     return null;
   }
 
@@ -256,34 +259,55 @@ async function measureSpeed(ctx, url, policy, packetBytes) {
 
   const speedMBs = downloadedBytes / MB / duration;
   const mbps = (downloadedBytes * 8) / 1e6 / duration;
+  const roundedMbps = Number(mbps.toFixed(1));
+  const roundedMBs = Number(speedMBs.toFixed(2));
+
+  if (roundedMbps <= 0 || roundedMBs <= 0) {
+    return null;
+  }
 
   return {
-    mbps: Number(mbps.toFixed(1)),
-    mBs: Number(speedMBs.toFixed(2)),
+    mbps: roundedMbps,
+    mBs: roundedMBs,
     duration: Number(duration.toFixed(2)),
     timestamp: Date.now()
   };
 }
 
 export default async function(ctx) {
-  const policy = getPolicy(ctx.env?.policy);
+  const rawPolicy =
+    typeof ctx.env?.POLICY === 'string' && ctx.env.POLICY.trim()
+      ? ctx.env.POLICY
+      : ctx.env?.policy;
+  const policy = getPolicy(rawPolicy);
   const packetBytes = getPacketBytes(ctx.env?.SPEED_TEST_PACKET);
   const speedTestUrl = `https://speed.cloudflare.com/__down?bytes=${packetBytes}`;
   const cacheKey = `netspeed_cache_${policy}`;
 
-  const measuredData = await measureSpeed(ctx, speedTestUrl, policy, packetBytes);
+  const nowTime = Date.now();
+  const cachedData = loadCachedSpeedData(ctx, cacheKey, nowTime);
+  const cacheFresh =
+    cachedData.timestamp > 0 &&
+    nowTime - cachedData.timestamp >= 0 &&
+    nowTime - cachedData.timestamp < REFRESH_INTERVAL_MS;
 
   let speedData;
   let isFallback = false;
-  if (measuredData) {
-    speedData = measuredData;
-
-    try {
-      ctx.storage.setJSON(cacheKey, speedData);
-    } catch {}
+  if (cacheFresh) {
+    speedData = cachedData;
   } else {
-    speedData = loadCachedSpeedData(ctx, cacheKey, Date.now());
-    isFallback = speedData.timestamp > 0 && speedData.duration > 0 && speedData.mbps > 0;
+    const measuredData = await measureSpeed(ctx, speedTestUrl, policy, packetBytes);
+
+    if (measuredData) {
+      speedData = measuredData;
+
+      try {
+        ctx.storage.setJSON(cacheKey, speedData);
+      } catch {}
+    } else {
+      speedData = cachedData;
+      isFallback = speedData.timestamp > 0 && speedData.duration > 0 && speedData.mbps > 0;
+    }
   }
 
   const failed = speedData.timestamp <= 0 || speedData.duration <= 0 || speedData.mbps <= 0;
@@ -418,8 +442,13 @@ export default async function(ctx) {
     });
   }
 
+  const nextRefreshMs = cacheFresh
+    ? cachedData.timestamp + REFRESH_INTERVAL_MS
+    : Date.now() + REFRESH_INTERVAL_MS;
+
   return {
     type: 'widget',
+    refreshAfter: new Date(nextRefreshMs).toISOString(),
     padding: layout.padding,
     gap: layout.gap,
 

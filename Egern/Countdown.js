@@ -662,7 +662,8 @@ function buildGridRows(displayCache, layoutConfig) {
         mkRow(
           [
             mkText(lineStr, layoutConfig.fz, "medium", C.sub, {
-              maxLines: 1
+              maxLines: 1,
+              minScale: 0.8
             }),
             mkSpacer()
           ],
@@ -2927,7 +2928,7 @@ function buildOfficialHolidayRangesFromNormalizedDays(
     const prev = mergedOffDays[mergedOffDays.length - 1];
 
     if (prev && prev.ms === day.ms) {
-      const parts = splitHolidayNames(prev.name);
+      const parts = [...splitHolidayNames(prev.name)];
       const seen = new Set(parts);
 
       for (const p of splitHolidayNames(day.name)) {

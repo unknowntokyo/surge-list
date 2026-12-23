@@ -71,8 +71,6 @@ const CACHE_VERSION = 3;
 const CACHE_INDEX_KEY =
   `${CACHE_PREFIX}_index_v${CACHE_VERSION}`;
 
-const MAX_FATAL_ERROR_TEXT_LENGTH = 120;
-
 const UNITS = ["B", "KB", "MB", "GB", "TB", "PB"];
 
 const STRICT_USERINFO_NUMBER_RE =
@@ -113,12 +111,19 @@ export default async function (ctx) {
   try {
     return await main(ctx);
   } catch (err) {
+    console.log(
+      "[Sub_Widget] fatal:",
+      String(err?.message ?? err ?? "Unknown").replace(
+        /https?:\/\/\S+/gi,
+        "[URL]"
+      )
+    );
     return buildStatusWidget({
       icon: "sf-symbol:exclamationmark.triangle.fill",
       iconSize: 28,
       title: "脚本异常",
       titleColor: COLORS.accentRed,
-      message: normalizeFatalError(err),
+      message: "脚本异常，请检查配置",
       gap: 8,
     });
   }
@@ -142,7 +147,7 @@ async function main(ctx) {
   const nowTime = now.getTime();
   const cacheBucketMemo = new Map();
 
-  const cacheIndexReady = syncCacheIndex(
+  syncCacheIndex(
     ctx,
     slots,
     nowTime,
@@ -235,17 +240,15 @@ async function main(ctx) {
       }
 
       if (remote.ok) {
-        if (cacheIndexReady) {
-          saveCache(
-            ctx,
-            group.cacheKey,
-            group.cacheId,
-            remote.data,
-            nowTime,
-            remote.strategyIndex,
-            cacheBucketMemo
-          );
-        }
+        saveCache(
+          ctx,
+          group.cacheKey,
+          group.cacheId,
+          remote.data,
+          nowTime,
+          remote.strategyIndex,
+          cacheBucketMemo
+        );
 
         const dataWithCacheTime = {
           ...remote.data,
@@ -433,11 +436,11 @@ function getWidgetLayout(widgetFamily, count) {
   }
 
   return {
-    widgetPadding: [10, 10, 10, 10],
+    widgetPadding: [8, 10, 8, 10],
     widgetGap: 6,
-    cardsGap: 10,
-    cardPadding: [8, 10, 8, 10],
-    cardGap: 5,
+    cardsGap: 6,
+    cardPadding: [6, 10, 6, 10],
+    cardGap: 3,
     progressHeight: 5,
   };
 }
@@ -533,29 +536,6 @@ function buildStatusWidget(options) {
       },
     ],
   };
-}
-
-function normalizeFatalError(err) {
-  const msg = String(
-    err?.message ?? err ?? ""
-  ).trim();
-
-  if (!msg) {
-    return "Unknown";
-  }
-
-  if (
-    msg.length <= MAX_FATAL_ERROR_TEXT_LENGTH
-  ) {
-    return msg;
-  }
-
-  return (
-    msg.slice(
-      0,
-      MAX_FATAL_ERROR_TEXT_LENGTH - 1
-    ) + "…"
-  );
 }
 
 function buildSlotState(
@@ -671,10 +651,6 @@ function syncCacheIndex(
     )
   ) {
     return cleanupSucceeded;
-  }
-
-  if (!cleanupSucceeded) {
-    return false;
   }
 
   if (!nextEntries.length) {
@@ -1437,6 +1413,7 @@ async function fetchRemoteInfo(
         {
           headers: strategy.ua,
           timeout,
+          credentials: "omit",
         }
       );
 
@@ -1468,6 +1445,7 @@ async function fetchRemoteInfo(
 
       if (
         info &&
+        !info.usageInvalid &&
         hasUsage &&
         Number.isFinite(info.total) &&
         info.total > 0
@@ -1484,7 +1462,7 @@ async function fetchRemoteInfo(
       lastErrorMsg =
         normalizeRequestError(err);
     } finally {
-      await cancelResponseBody(resp);
+      void cancelResponseBody(resp);
     }
   }
 
@@ -1787,6 +1765,7 @@ function buildCard(
             backgroundColor:
               displayState.statusColor,
             borderRadius: 3,
+            children: [],
           },
           {
             type: "stack",
@@ -1800,6 +1779,7 @@ function buildCard(
             backgroundColor:
               COLORS.progressBg,
             borderRadius: 3,
+            children: [],
           },
         ],
       },
@@ -2060,63 +2040,42 @@ function buildUrl(base, flag) {
     return base;
   }
 
-  try {
-    const u = new URL(base);
+  const hashIndex = base.indexOf("#");
+  const urlPart =
+    hashIndex >= 0
+      ? base.slice(0, hashIndex)
+      : base;
+  const hashPart =
+    hashIndex >= 0
+      ? base.slice(hashIndex)
+      : "";
+  const queryIndex =
+    urlPart.indexOf("?");
+  const query =
+    queryIndex >= 0
+      ? urlPart.slice(queryIndex + 1)
+      : "";
 
-    for (const key of Array.from(
-      u.searchParams.keys()
-    )) {
-      if (key.toLowerCase() === "flag") {
-        u.searchParams.delete(key);
-      }
-    }
-
-    u.searchParams.set(
-      "flag",
-      flag
-    );
-
-    return u.toString();
-  } catch (e) {
-    const hashIndex =
-      base.indexOf("#");
-
-    const urlPart =
-      hashIndex >= 0
-        ? base.slice(0, hashIndex)
-        : base;
-
-    const hashPart =
-      hashIndex >= 0
-        ? base.slice(hashIndex)
-        : "";
-
-    const queryIndex =
-      urlPart.indexOf("?");
-
-    const path =
-      queryIndex >= 0
-        ? urlPart.slice(0, queryIndex)
-        : urlPart;
-
-    const query =
-      queryIndex >= 0
-        ? urlPart.slice(queryIndex + 1)
-        : "";
-
-    const params = query
+  if (
+    query &&
+    query
       .split("&")
-      .filter(isNonFlagParam);
-
-    params.push(
-      `flag=${encodeURIComponent(flag)}`
-    );
-
-    return (
-      `${path}?${params.join("&")}` +
-      hashPart
-    );
+      .some((p) => p && !isNonFlagParam(p))
+  ) {
+    return base;
   }
+
+  const sep =
+    queryIndex >= 0
+      ? query && !query.endsWith("&")
+        ? "&"
+        : ""
+      : "?";
+
+  return (
+    `${urlPart}${sep}flag=${encodeURIComponent(flag)}` +
+    hashPart
+  );
 }
 
 function isNonFlagParam(param) {
@@ -2204,6 +2163,8 @@ function parseUserInfo(header) {
     ) {
       if (key === "expire") {
         info.expireInvalid = true;
+      } else {
+        info.usageInvalid = true;
       }
       continue;
     }
@@ -2220,6 +2181,8 @@ function parseUserInfo(header) {
       }
     } else if (key === "expire") {
       info.expireInvalid = true;
+    } else {
+      info.usageInvalid = true;
     }
   }
 
