@@ -210,7 +210,6 @@ const cityMap = Object.assign(Object.create(null), {
 
 const IPPURE_IP_KEYS = ['ip', 'query', 'address'];
 const IPPURE_RESIDENTIAL_KEYS = ['isResidential', 'is_residential', 'residential'];
-const IPPURE_BROADCAST_KEYS = ['isBroadcast', 'is_broadcast', 'broadcast'];
 const IPPURE_RISK_KEYS = ['fraudScore', 'riskScore', 'risk_score', 'score'];
 
 const CITY_SUFFIX_RE = /(?:\s+(?:city|municipality|prefecture|metropolitan|special ward|ward|district|county|sar|shi|ku|si|gun))+$/;
@@ -536,17 +535,9 @@ function pickIPPureData(d) {
   return d;
 }
 
-function formatNativeType(isResidential, isBroadcast) {
-  if (isResidential === true) {
-    if (isBroadcast === false) return '原生住宅';
-    if (isBroadcast === true) return '广播住宅';
-    return '住宅IP';
-  }
-  if (isResidential === false) {
-    if (isBroadcast === false) return '原生机房';
-    if (isBroadcast === true) return '广播机房';
-    return '机房IP';
-  }
+function formatNativeType(isResidential) {
+  if (isResidential === true) return '原生住宅';
+  if (isResidential === false) return '商业机房';
 
   return null;
 }
@@ -586,7 +577,15 @@ function makeIPPureStatus(failed, reason, mismatch = false) {
   };
 }
 
-function normalizeIPPureInfo(d, expectedIp) {
+function parseAsnNumber(v) {
+  if (v === undefined || v === null) return null;
+  const raw = String(v).trim().replace(/^AS/i, '');
+  if (!/^\d+$/.test(raw)) return null;
+  const n = Number(raw);
+  return Number.isSafeInteger(n) && n > 0 ? n : null;
+}
+
+function normalizeIPPureInfo(d, expectedIp, expectedAsn, expectedCountry) {
   const data = pickIPPureData(d);
   if (!data) return makeIPPureStatus(false, 'IPPure返回数据为空');
 
@@ -596,17 +595,29 @@ function normalizeIPPureInfo(d, expectedIp) {
   const normExpectedIp = normalizeIPForCompare(expectedIp);
   const normPureIp = normalizeIPForCompare(pureIp);
 
-  if (normExpectedIp && normPureIp && normExpectedIp !== normPureIp) {
+  if (!normPureIp) return makeIPPureStatus(false, 'IPPure缺少IP字段');
+
+  if (normExpectedIp && normExpectedIp !== normPureIp) {
     const familyMismatch =
       normExpectedIp.includes(':') !== normPureIp.includes(':');
-    console.log('IPPure出口不一致:', `${normExpectedIp} vs ${normPureIp}`);
-    return {
-      failed: false,
-      mismatch: true,
-      familyMismatch,
-      nativeText: null,
-      riskText: null
-    };
+    const expAsn = parseAsnNumber(expectedAsn);
+    const pureAsn = parseAsnNumber(data.asn ?? d.asn);
+    const expCountry = String(expectedCountry || '').trim().toUpperCase();
+    const pureCountry = String(
+      data.countryCode ?? data.country_code ?? d.countryCode ?? d.country_code ?? ''
+    ).trim().toUpperCase();
+    const countryOk = !expCountry || !pureCountry || expCountry === pureCountry;
+
+    if (!(familyMismatch && expAsn && pureAsn && expAsn === pureAsn && countryOk)) {
+      console.log('IPPure出口不一致:', `${normExpectedIp} vs ${normPureIp}`);
+      return {
+        failed: false,
+        mismatch: true,
+        familyMismatch,
+        nativeText: null,
+        riskText: null
+      };
+    }
   }
 
   const isResidential = pickFirstParsedField(
@@ -614,12 +625,7 @@ function normalizeIPPureInfo(d, expectedIp) {
     IPPURE_RESIDENTIAL_KEYS,
     parseBooleanLike
   );
-  const isBroadcast = pickFirstParsedField(
-    data,
-    IPPURE_BROADCAST_KEYS,
-    parseBooleanLike
-  );
-  const nativeText = formatNativeType(isResidential, isBroadcast);
+  const nativeText = formatNativeType(isResidential);
   const riskText = pickFirstParsedField(
     data,
     IPPURE_RISK_KEYS,
@@ -639,7 +645,7 @@ function normalizeIPPureInfo(d, expectedIp) {
   };
 }
 
-async function getIPPureInfo(ctx, policy, expectedIp) {
+async function getIPPureInfo(ctx, policy, expectedIp, expectedAsn, expectedCountry) {
   try {
     const res = await ctx.http.get('https://my.ippure.com/v1/info', {
       timeout: 5000,
@@ -659,7 +665,7 @@ async function getIPPureInfo(ctx, policy, expectedIp) {
       return makeIPPureStatus(false, 'IPPure返回内容为空');
     }
 
-    return normalizeIPPureInfo(d, expectedIp);
+    return normalizeIPPureInfo(d, expectedIp, expectedAsn, expectedCountry);
   } catch (e) {
     console.log('IPPure信息获取失败:', e);
     return makeIPPureStatus(true, 'IPPure请求失败或超时');
@@ -827,7 +833,7 @@ export default async function(ctx) {
   }
 
   const ipPureTask = showIPPure
-    ? getIPPureInfo(ctx, policy, ipInfo.ip)
+    ? getIPPureInfo(ctx, policy, ipInfo.ip, ipInfo.asn, ipInfo.country_code)
     : null;
 
   const [speedMbps, ipPureInfo] = await Promise.all([
