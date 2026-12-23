@@ -209,6 +209,8 @@ const cityMap = Object.assign(Object.create(null), {
 });
 
 const IPPURE_IP_KEYS = ['ip', 'query', 'address'];
+const IPPURE_ASN_KEYS = ['asn'];
+const IPPURE_COUNTRY_KEYS = ['countryCode', 'country_code'];
 const IPPURE_RESIDENTIAL_KEYS = ['isResidential', 'is_residential', 'residential'];
 const IPPURE_RISK_KEYS = ['fraudScore', 'riskScore', 'risk_score', 'score'];
 
@@ -231,11 +233,11 @@ function isEnvOn(v) {
 
 function normalizeCityKey(text) {
   return text
-    .trim()
     .toLowerCase()
     .normalize('NFD')
     .replace(/[\u0300-\u036f.,]/g, '')
-    .replace(/[-_/\s]+/g, ' ');
+    .replace(/[-_/\s]+/g, ' ')
+    .trim();
 }
 
 function translateCity(text) {
@@ -321,6 +323,21 @@ function parseNonEmptyString(v) {
 
 function normalizeIPForCompare(ip) {
   return typeof ip === 'string' ? ip.trim().toLowerCase() : '';
+}
+
+function getIPFamily(ip) {
+  if (/^(?:\d{1,3}\.){3}\d{1,3}$/.test(ip)) {
+    return ip.split('.').every(part => Number(part) <= 255) ? 4 : 0;
+  }
+  if (
+    ip.indexOf(':') !== -1 &&
+    ip.indexOf(':') !== ip.lastIndexOf(':') &&
+    !ip.includes(':::') &&
+    /^[0-9a-f:.]+$/i.test(ip)
+  ) {
+    return 6;
+  }
+  return 0;
 }
 
 function parsePositiveFloat(v, fallback) {
@@ -427,6 +444,7 @@ async function getSpeedTest(ctx, policy, timeoutMs, packetBytes) {
   let streamEnded = false;
   let streamCompleted = false;
   let hasError = false;
+  let end = 0;
 
   const start = now();
   const deadline = start + timeoutMs;
@@ -435,7 +453,7 @@ async function getSpeedTest(ctx, policy, timeoutMs, packetBytes) {
     const response = await ctx.http.get(
       `https://speed.cloudflare.com/__down?bytes=${packetBytes}`,
       {
-        timeout: timeoutMs,
+        timeout: timeoutMs + 500,
         policy,
         credentials: 'omit'
       }
@@ -459,41 +477,51 @@ async function getSpeedTest(ctx, policy, timeoutMs, packetBytes) {
     const timeoutPromise = new Promise((_, reject) => {
       timeoutId = setTimeout(() => {
         timedOut = true;
-        cancelStream(reader);
         reject(new Error('Timeout'));
       }, Math.max(1, Math.ceil(remainingMs)));
     });
 
-    while (true) {
-      const readPromise = reader.read();
+    const readLoop = (async () => {
+      while (true) {
+        if (timedOut || now() >= deadline) {
+          timedOut = true;
+          break;
+        }
 
-      const { done, value } = await Promise.race([
-        readPromise,
-        timeoutPromise
-      ]);
+        const { done, value } = await reader.read();
 
-      if (timedOut) {
-        throw new Error('Timeout');
+        if (timedOut || now() >= deadline) {
+          timedOut = true;
+          break;
+        }
+
+        if (done) {
+          streamEnded = true;
+          streamCompleted = downloadedBytes >= packetBytes;
+          break;
+        }
+
+        downloadedBytes += value?.byteLength || value?.length || 0;
+
+        if (downloadedBytes >= packetBytes) {
+          streamCompleted = true;
+          break;
+        }
+
+        if (now() >= deadline) {
+          timedOut = true;
+          break;
+        }
       }
+    })();
 
-      if (done) {
-        streamEnded = true;
-        streamCompleted = downloadedBytes >= packetBytes;
-        break;
-      }
-
-      downloadedBytes += value?.byteLength || value?.length || 0;
-
-      if (downloadedBytes >= packetBytes) {
-        streamCompleted = true;
-        break;
-      }
-    }
+    await Promise.race([readLoop, timeoutPromise]);
   } catch {
     if (!timedOut) {
       hasError = true;
     }
   } finally {
+    end = now();
     if (timeoutId) clearTimeout(timeoutId);
 
     if (reader && !streamEnded) {
@@ -513,7 +541,7 @@ async function getSpeedTest(ctx, policy, timeoutMs, packetBytes) {
     return '⚠️ 测速失败';
   }
 
-  const seconds = (now() - start) / 1000;
+  const seconds = (end - start) / 1000;
   const minSeconds = streamCompleted
     ? MIN_COMPLETE_SPEED_SECONDS
     : MIN_PARTIAL_SPEED_SECONDS;
@@ -527,10 +555,10 @@ async function getSpeedTest(ctx, policy, timeoutMs, packetBytes) {
 }
 
 function pickIPPureData(d) {
-  if (!d || typeof d !== 'object') return null;
+  if (!d || typeof d !== 'object' || Array.isArray(d)) return null;
 
-  if (d.data && typeof d.data === 'object') return d.data;
-  if (d.result && typeof d.result === 'object') return d.result;
+  if (d.data && typeof d.data === 'object' && !Array.isArray(d.data)) return d.data;
+  if (d.result && typeof d.result === 'object' && !Array.isArray(d.result)) return d.result;
 
   return d;
 }
@@ -564,25 +592,25 @@ function formatRiskLevel(risk) {
   return `纯净低危 (${score})`;
 }
 
-function makeIPPureStatus(failed, reason, mismatch = false) {
+function makeIPPureStatus(failed, reason) {
   if (reason) {
     console.log(failed ? 'IPPure不可用:' : '暂无评级:', reason);
   }
 
   return {
     failed,
-    mismatch,
+    mismatch: false,
     nativeText: null,
-    riskText: failed || mismatch ? null : '暂无评级'
+    riskText: failed ? null : '暂无评级'
   };
 }
 
 function parseAsnNumber(v) {
-  if (v === undefined || v === null) return null;
+  if (typeof v !== 'string' && typeof v !== 'number') return null;
   const raw = String(v).trim().replace(/^AS/i, '');
   if (!/^\d+$/.test(raw)) return null;
   const n = Number(raw);
-  return Number.isSafeInteger(n) && n > 0 ? n : null;
+  return Number.isSafeInteger(n) && n > 0 && n <= 4294967295 ? n : null;
 }
 
 function normalizeIPPureInfo(d, expectedIp, expectedAsn, expectedCountry) {
@@ -594,19 +622,24 @@ function normalizeIPPureInfo(d, expectedIp, expectedAsn, expectedCountry) {
     pickFirstParsedField(d, IPPURE_IP_KEYS, parseNonEmptyString);
   const normExpectedIp = normalizeIPForCompare(expectedIp);
   const normPureIp = normalizeIPForCompare(pureIp);
+  const pureFamily = getIPFamily(normPureIp);
 
-  if (!normPureIp) return makeIPPureStatus(false, 'IPPure缺少IP字段');
+  if (!pureFamily) return makeIPPureStatus(false, 'IPPure IP字段无效');
 
   if (normExpectedIp && normExpectedIp !== normPureIp) {
-    const familyMismatch =
-      normExpectedIp.includes(':') !== normPureIp.includes(':');
+    const expFamily = getIPFamily(normExpectedIp);
+    const familyMismatch = expFamily !== 0 && expFamily !== pureFamily;
     const expAsn = parseAsnNumber(expectedAsn);
-    const pureAsn = parseAsnNumber(data.asn ?? d.asn);
+    const pureAsn =
+      pickFirstParsedField(data, IPPURE_ASN_KEYS, parseAsnNumber) ??
+      pickFirstParsedField(d, IPPURE_ASN_KEYS, parseAsnNumber);
     const expCountry = String(expectedCountry || '').trim().toUpperCase();
-    const pureCountry = String(
-      data.countryCode ?? data.country_code ?? d.countryCode ?? d.country_code ?? ''
-    ).trim().toUpperCase();
-    const countryOk = !expCountry || !pureCountry || expCountry === pureCountry;
+    const pureCountryRaw =
+      pickFirstParsedField(data, IPPURE_COUNTRY_KEYS, parseNonEmptyString) ||
+      pickFirstParsedField(d, IPPURE_COUNTRY_KEYS, parseNonEmptyString) ||
+      '';
+    const pureCountry = pureCountryRaw.toUpperCase();
+    const countryOk = /^[A-Z]{2}$/.test(expCountry) && expCountry === pureCountry;
 
     if (!(familyMismatch && expAsn && pureAsn && expAsn === pureAsn && countryOk)) {
       console.log('IPPure出口不一致:', `${normExpectedIp} vs ${normPureIp}`);
@@ -646,6 +679,9 @@ function normalizeIPPureInfo(d, expectedIp, expectedAsn, expectedCountry) {
 }
 
 async function getIPPureInfo(ctx, policy, expectedIp, expectedAsn, expectedCountry) {
+  const deadline = now() + 5000;
+  let timeoutId = null;
+
   try {
     const res = await ctx.http.get('https://my.ippure.com/v1/info', {
       timeout: 5000,
@@ -653,13 +689,27 @@ async function getIPPureInfo(ctx, policy, expectedIp, expectedAsn, expectedCount
       credentials: 'omit'
     });
 
-    if (res.status < 200 || res.status >= 300) {
-      cancelStream(res.body);
-      console.log('IPPure HTTP状态异常:', res.status);
-      return makeIPPureStatus(true, `HTTP ${res.status}`);
+    if (!res || res.status < 200 || res.status >= 300) {
+      cancelStream(res?.body);
+      console.log('IPPure HTTP状态异常:', res?.status);
+      return makeIPPureStatus(true, `HTTP ${res?.status}`);
     }
 
-    const d = await res.json();
+    const remainingMs = deadline - now();
+    if (remainingMs <= 0) {
+      cancelStream(res.body);
+      return makeIPPureStatus(true, 'IPPure响应超时');
+    }
+
+    const d = await Promise.race([
+      res.json(),
+      new Promise((_, reject) => {
+        timeoutId = setTimeout(
+          () => reject(new Error('Timeout')),
+          Math.max(1, Math.ceil(remainingMs))
+        );
+      })
+    ]);
 
     if (!d || typeof d !== 'object') {
       return makeIPPureStatus(false, 'IPPure返回内容为空');
@@ -669,6 +719,8 @@ async function getIPPureInfo(ctx, policy, expectedIp, expectedAsn, expectedCount
   } catch (e) {
     console.log('IPPure信息获取失败:', e);
     return makeIPPureStatus(true, 'IPPure请求失败或超时');
+  } finally {
+    if (timeoutId) clearTimeout(timeoutId);
   }
 }
 
@@ -697,7 +749,7 @@ function normalizePlaceNameForCompare(text) {
 }
 
 function getCountryName(ipInfo) {
-  const countryCode = String(ipInfo?.country_code || '').toUpperCase();
+  const countryCode = String(ipInfo?.country_code || '').trim().toUpperCase();
 
   return (
     codeMap[countryCode] ||
@@ -733,19 +785,21 @@ function formatLocationName(ipInfo) {
 
 function modResponseBody(ipInfo, speedMbps, ipPureInfo) {
   const ipPureText = formatIPPureText(ipPureInfo);
+  const asnNum = parseAsnNumber(ipInfo.asn);
+  const asDesc = parseNonEmptyString(ipInfo.as_desc);
+  const isp = asnNum
+    ? `AS${asnNum}${asDesc ? ` ${asDesc}` : ''}`
+    : (asDesc || '未知');
+  const ua = parseNonEmptyString(ipInfo.user_agent);
 
   const body = {
-    'IP地址': ipInfo.ip || '未知',
+    'IP地址': parseNonEmptyString(ipInfo.ip) || '未知',
 
     '出口': formatLocationName(ipInfo),
 
-    '互联网服务提供商': ipInfo.asn
-      ? `AS${ipInfo.asn} ${ipInfo.as_desc || ''}`.trim()
-      : '未知',
+    '互联网服务提供商': isp,
 
-    '客户端': typeof ipInfo.user_agent === 'string' && ipInfo.user_agent
-      ? ipInfo.user_agent.replace(/^egern/i, 'Egern')
-      : 'Egern'
+    '客户端': ua ? ua.replace(/^egern/i, 'Egern') : 'Egern'
   };
 
   if (speedMbps) {
@@ -816,12 +870,12 @@ export default async function(ctx) {
   if (showSpeedTest) {
     const speedTimeoutMs = Math.min(
       MAX_SPEED_TEST_TIMEOUT_MS,
-      Math.floor(parsePositiveFloat(env.SPEED_TEST_TIMEOUT, 5) * 1000)
+      Math.max(1000, Math.floor(parsePositiveFloat(env.SPEED_TEST_TIMEOUT, 5) * 1000))
     );
 
     const speedPacketBytes = Math.min(
       MAX_SPEED_TEST_PACKET_MB * 1048576,
-      Math.floor(parsePositiveFloat(env.SPEED_TEST_PACKET, 3) * 1048576)
+      Math.max(65536, Math.floor(parsePositiveFloat(env.SPEED_TEST_PACKET, 3) * 1048576))
     );
 
     speedTask = getSpeedTest(
