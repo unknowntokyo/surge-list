@@ -284,30 +284,19 @@ export default async function(ctx) {
   const speedTestUrl = `https://speed.cloudflare.com/__down?bytes=${packetBytes}`;
   const cacheKey = `netspeed_cache_${policy}`;
 
-  const nowTime = Date.now();
-  const cachedData = loadCachedSpeedData(ctx, cacheKey, nowTime);
-  const cacheFresh =
-    cachedData.timestamp > 0 &&
-    nowTime - cachedData.timestamp >= 0 &&
-    nowTime - cachedData.timestamp < REFRESH_INTERVAL_MS;
+  const measuredData = await measureSpeed(ctx, speedTestUrl, policy, packetBytes);
 
   let speedData;
   let isFallback = false;
-  if (cacheFresh) {
-    speedData = cachedData;
+  if (measuredData) {
+    speedData = measuredData;
+
+    try {
+      ctx.storage.setJSON(cacheKey, speedData);
+    } catch {}
   } else {
-    const measuredData = await measureSpeed(ctx, speedTestUrl, policy, packetBytes);
-
-    if (measuredData) {
-      speedData = measuredData;
-
-      try {
-        ctx.storage.setJSON(cacheKey, speedData);
-      } catch {}
-    } else {
-      speedData = cachedData;
-      isFallback = speedData.timestamp > 0 && speedData.duration > 0 && speedData.mbps > 0;
-    }
+    speedData = loadCachedSpeedData(ctx, cacheKey, Date.now());
+    isFallback = speedData.timestamp > 0 && speedData.duration > 0 && speedData.mbps > 0;
   }
 
   const failed = speedData.timestamp <= 0 || speedData.duration <= 0 || speedData.mbps <= 0;
@@ -442,13 +431,9 @@ export default async function(ctx) {
     });
   }
 
-  const nextRefreshMs = cacheFresh
-    ? cachedData.timestamp + REFRESH_INTERVAL_MS
-    : Date.now() + REFRESH_INTERVAL_MS;
-
   return {
     type: 'widget',
-    refreshAfter: new Date(nextRefreshMs).toISOString(),
+    refreshAfter: new Date(Date.now() + REFRESH_INTERVAL_MS).toISOString(),
     padding: layout.padding,
     gap: layout.gap,
 

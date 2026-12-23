@@ -4,7 +4,7 @@
  * 使用说明：
  * 1. 添加环境变量：
  *
- *    NAME1 = 翻墙
+ *    NAME1 = 机场
  *    URL1 = https://xxx.com/sub...
  *    RESET1 = 1
  *
