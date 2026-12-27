@@ -9,6 +9,9 @@ DEST-PORT,22
 # > Tailscale DERP中继
 DOMAIN-WILDCARD,derp*.tailscale.com
 
+# > PopAgent
+DOMAIN-SUFFIX,popagent.ai
+
 # > FlowerCloud
 DOMAIN-SUFFIX,xmancdn.com
 
