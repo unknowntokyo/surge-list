@@ -27,6 +27,7 @@ DOMAIN,pkgs.tailscale.com
 DOMAIN,play.googleapis.com
 DOMAIN,servd-anthropic-website.b-cdn.net
 DOMAIN,signaler-pa.googleapis.com
+DOMAIN,stun.l.google.com
 DOMAIN-SUFFIX,ai.com
 DOMAIN-SUFFIX,ai.google.dev
 DOMAIN-SUFFIX,ai.studio
